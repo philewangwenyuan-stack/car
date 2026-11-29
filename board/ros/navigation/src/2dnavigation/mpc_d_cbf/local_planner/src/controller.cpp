@@ -45,6 +45,7 @@ ros::Publisher pubOutElevator;
 ros::Publisher pubTinyStop, pubChassisCommand;
 
 nav_msgs::Path pathMoved;
+bool recordPathFromControllerOdom = true;
 std_msgs::Float32 linear_x_speed;
 std_msgs::Float32 angular_z_speed;
 
@@ -106,24 +107,24 @@ void printCurrentTime() {
 
 
 
+void movedPathCallback(const nav_msgs::Odometry::ConstPtr& odomIn)
+{
+    if (odomIn->header.frame_id != pathMoved.header.frame_id) pathMoved.poses.clear();
+    pathMoved.header = odomIn->header;
+    geometry_msgs::PoseStamped pathPose;
+    pathPose.header = odomIn->header;
+    pathPose.pose = odomIn->pose.pose;
+    pathMoved.poses.push_back(pathPose);
+}
+
 void odomCallback(const nav_msgs::Odometry::ConstPtr& odomIn)
 {
     odomTime = odomIn->header.stamp.toSec();
     receivedOdom = true;
-
-    // 记录当前 odom 位姿和朝向
     curOdomX = odomIn->pose.pose.position.x;
     curOdomY = odomIn->pose.pose.position.y;
     curOdomYaw = tf::getYaw(odomIn->pose.pose.orientation);
-
-    geometry_msgs::PoseStamped pathPose;
-    pathMoved.header.frame_id = "map";
-    pathMoved.header.stamp = odomIn->header.stamp;
-    pathPose.pose.position.x = odomIn->pose.pose.position.x;
-    pathPose.pose.position.y = odomIn->pose.pose.position.y;
-    pathPose.pose.position.z = odomIn->pose.pose.position.z;
-    pathPose.pose.orientation = odomIn->pose.pose.orientation;
-    pathMoved.poses.push_back(pathPose);
+    if (recordPathFromControllerOdom) movedPathCallback(odomIn);
 }
 
 void cmd_velCallback(const geometry_msgs::Twist::ConstPtr& cmd_vel)
@@ -203,6 +204,12 @@ int main(int argc, char** argv)
 
     ros::Subscriber subTaskSpeed = nh.subscribe("/max_speed", 1, taskSpeedCallback);
     ros::Subscriber subOdom = nh.subscribe("/odom", 5, &odomCallback);
+    const auto movedPathTopic = nhPrivate.param<std::string>("moved_path_odom_topic", "/odom");
+    ros::Subscriber subMovedPathOdom;
+    recordPathFromControllerOdom = movedPathTopic == "/odom";
+    if (!recordPathFromControllerOdom) {
+        subMovedPathOdom = nh.subscribe(movedPathTopic, 5, &movedPathCallback);
+    }
 
     ros::Subscriber sub_cmd_vel = nh.subscribe("/cmd_control", 5, &cmd_velCallback);
 

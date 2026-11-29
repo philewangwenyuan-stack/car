@@ -1,5 +1,8 @@
 #include "tile_scheduler_cpp/lio_bridge.hpp"
 
+#include <geometry_msgs/TransformStamped.h>
+#include <tf2/LinearMath/Transform.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <tf2/utils.h>
 
 #include <algorithm>
@@ -7,7 +10,12 @@
 
 namespace tile_scheduler_cpp {
 
-LioBridge::LioBridge(ros::NodeHandle& nh) {
+LioBridge::LioBridge(ros::NodeHandle& nh, tf2_ros::Buffer& tf_buffer)
+    : tf_buffer_(tf_buffer) {
+  nh.param("continuous_odom_tf", continuous_odom_tf_, false);
+  if (continuous_odom_tf_) {
+    odom_sync_timer_ = nh.createTimer(ros::Duration(0.02), &LioBridge::publishSynchronizedOdom, this);
+  }
   std::string map_topic;
   std::string odom_topic;
   std::string lio_mode_topic;
@@ -85,6 +93,7 @@ void LioBridge::odomCallback(const nav_msgs::OdometryConstPtr& msg) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!std::isfinite(msg->pose.pose.position.x) || !std::isfinite(msg->pose.pose.position.y) ||
       msg->header.stamp.isZero() || msg->header.frame_id != "map") {
+    pending_odom_.reset();
     if (localization_waiting_for_odom_ || status_.radar_localization_ready) {
       status_.radar_localization_ready = false;
       status_.radar_system_status = "LocalizationFailed";
@@ -92,6 +101,27 @@ void LioBridge::odomCallback(const nav_msgs::OdometryConstPtr& msg) {
     }
     return;
   }
+  if (continuous_odom_tf_) {
+    pending_odom_ = msg;
+    return;
+  }
+  updateOdomLocked(msg);
+}
+
+void LioBridge::publishSynchronizedOdom(const ros::TimerEvent&) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!pending_odom_) return;
+  if ((ros::Time::now() - pending_odom_->header.stamp).toSec() >= 1.0) {
+    pending_odom_.reset();
+    return;
+  }
+  // Wheel TF can arrive after the LIO message. Retry without blocking the callback queue.
+  if (!publishMapCorrection(*pending_odom_)) return;
+  updateOdomLocked(pending_odom_);
+  pending_odom_.reset();
+}
+
+void LioBridge::updateOdomLocked(const nav_msgs::OdometryConstPtr& msg) {
   ++odom_revision_;
   last_odom_wall_ = ros::WallTime::now();
   status_.pose.x = msg->pose.pose.position.x;
@@ -138,8 +168,46 @@ void LioBridge::odomCallback(const nav_msgs::OdometryConstPtr& msg) {
   }
 }
 
+bool LioBridge::publishMapCorrection(const nav_msgs::Odometry& pose) {
+  if (pose.child_frame_id != "base_link" ||
+      (lio_mode_ != "mapping" && lio_mode_ != "relocation")) return false;
+  if (lio_mode_ == "relocation" &&
+      (status_.radar_localization_message == "map_loading" ||
+       (map_loaded_ && (!match_confirmed_ || pose.header.stamp < initial_request_stamp_)))) {
+    return false;
+  }
+  const auto& position = pose.pose.pose.position;
+  const auto& orientation = pose.pose.pose.orientation;
+  const double norm2 = orientation.x * orientation.x + orientation.y * orientation.y +
+      orientation.z * orientation.z + orientation.w * orientation.w;
+  if (!std::isfinite(position.z) || !std::isfinite(norm2) || norm2 < 1e-9) return false;
+  const double age = (ros::Time::now() - pose.header.stamp).toSec();
+  if (age < 0.0 || age >= 1.0) return false;
+
+  geometry_msgs::TransformStamped local_pose;
+  try {
+    local_pose = tf_buffer_.lookupTransform("odom", "base_link", pose.header.stamp);
+  } catch (const tf2::TransformException& error) {
+    ROS_WARN_STREAM_THROTTLE(5.0, "Map correction is waiting for timestamp-matched wheel odometry: "
+                                    << error.what());
+    return false;
+  }
+  const tf2::Vector3 translation(position.x, position.y, position.z);
+  const tf2::Quaternion rotation(orientation.x, orientation.y, orientation.z, orientation.w);
+  const tf2::Transform map_to_base(rotation.normalized(), translation);
+  tf2::Transform odom_to_base;
+  tf2::fromMsg(local_pose.transform, odom_to_base);
+  geometry_msgs::TransformStamped map_to_odom;
+  map_to_odom.header = pose.header;
+  map_to_odom.child_frame_id = "odom";
+  map_to_odom.transform = tf2::toMsg(map_to_base * odom_to_base.inverse());
+  tf_broadcaster_.sendTransform(map_to_odom);
+  return true;
+}
+
 void LioBridge::lioModeCallback(const std_msgs::StringConstPtr& msg) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (lio_mode_ != msg->data) pending_odom_.reset();
   lio_mode_ = msg->data;
   status_.radar_system_status_available = true;
   if (msg->data == "mapping") {
@@ -214,6 +282,7 @@ void LioBridge::mappingSaved(const std::string& project, const std::string& map)
 void LioBridge::localizationMapLoading(const std::string& project, const std::string& map,
                                           const std::string& session) {
   std::lock_guard<std::mutex> lock(mutex_);
+  pending_odom_.reset();
   mapping_started_at_ = ros::Time();
   if (status_.work_project_id != project) {
     status_.work_project_id.clear();
@@ -265,6 +334,7 @@ void LioBridge::localizationRequested(const std::string& attempt) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (lio_mode_ != "relocation" || !map_loaded_ ||
       status_.radar_localization_message == "map_loaded") return;
+  pending_odom_.reset();
   if (!attempt.empty()) {
     initial_request_stamp_ = ros::Time();
     status_.localization_attempt_id = attempt;

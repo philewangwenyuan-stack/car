@@ -412,4 +412,8 @@ private:
   std::string elevator_device_code_;
   int64_t elevator_task_id_{0};
   ParkingPointBinding selected_source_elevator_;
-  ParkingPointBinding selected_target_elevator
+  ParkingPointBinding selected_target_elevator_;
+  bool elevator_toward_loading_{false};
+};
+
+}  // namespace tile_scheduler_cpp

@@ -2,6 +2,8 @@
 
 map_topic: /map
 odom_topic: /lio/odom
+wheel_odometry_track_m: 0.8
+wheel_odometry_feedback_timeout_sec: 0.5
 # 定位质量由 /lio/odom.pose.covariance 计算。位置标准差达到 0.1 m、航向标准差达到
 # 10 度时分别贡献 1 个归一化不确定度；质量 = 100 / (1 + 两项之和)。
 localization_quality_position_reference_m: 0.1

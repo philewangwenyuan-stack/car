@@ -35,7 +35,7 @@ override.write_text(yaml.safe_dump({
 uuid = roslaunch.rlutil.get_or_generate_uuid(None, False)
 roslaunch.configure_logging(uuid)
 launch_file = str(SCHEDULER / 'launch/real_robot.launch')
-args = ['offline:=true', 'lio_mode:=mapping',
+args = ['offline:=true', 'lio_mode:=mapping', 'continuous_odom_tf:=false',
         'navigation:=true', 'override_config:=' + str(override),
         'state_dir:=' + str(output / 'state'), 'log_dir:=' + str(output),
         'map_dir:=' + str(output), 'map_name:=stationary']

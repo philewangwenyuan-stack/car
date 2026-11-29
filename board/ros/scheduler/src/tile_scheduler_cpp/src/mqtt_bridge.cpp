@@ -2234,7 +2234,7 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
   }
 
   if (topic.find("/navigation/goal") != std::string::npos) {
-    const std::string frame_id = jsonStringField(payload, "frameId", "odom");
+    const std::string frame_id = jsonStringField(payload, "frameId", "map");
     const double x = jsonNumberField(
         payload, "x", std::numeric_limits<double>::quiet_NaN());
     const double y = jsonNumberField(

@@ -1,4 +1,5 @@
 <launch>
+  <arg name="moved_path_odom_topic" default="/odom"/>
   <arg name="use_mpc" default="false"/>
   <!-- Ordinary pose goals are controlled by move_base/TEB. Only one controller may publish /cmd_control. -->
   <arg name="use_cmu" default="false"/>
@@ -168,6 +169,7 @@
   </group>
 
   <node pkg="local_planner" type="controller_test" name="controller" output="log" required="true">
+    <param name="moved_path_odom_topic" value="$(arg moved_path_odom_topic)"/>
     <!-- 静态出梯时间，单位：秒 -->
     <param name="staticOutElevatorTime" type="double" value="3.0" />
     <!-- 是否导航出梯 -->

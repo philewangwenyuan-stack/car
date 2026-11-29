@@ -452,7 +452,7 @@ bool SchedulerNode::publishNavigationGoal(double x,
 
   geometry_msgs::PoseStamped goal;
   goal.header.stamp = ros::Time::now();
-  goal.header.frame_id = frame_id.empty() ? "odom" : frame_id;
+  goal.header.frame_id = frame_id.empty() ? "map" : frame_id;
   goal.pose.position.x = x;
   goal.pose.position.y = y;
   goal.pose.position.z = z;

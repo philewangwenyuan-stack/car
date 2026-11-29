@@ -229,6 +229,7 @@ std::string lidarTypeToString(int type) {
 }
 
 ROSWrapper::ROSWrapper(){
+  nh_.param("/lio/ros/publish_tf", publish_tf_, true);
   ros::SubscribeOptions ops;
   ops.transport_hints = ros::TransportHints().tcpNoDelay();
   
@@ -738,25 +739,18 @@ void ROSWrapper::pub_odom(const NavState& state, bool re_path){
   }
 
   pub_odom_.publish(odom);    // imu frame -> lidar frequency
-  // Legacy mode preserves the original map->odom + identity odom->base chain.
-  // Standard mode publishes continuous odom->base motion so a loop backend can
-  // own map->odom without creating competing TF authorities.
-  tf::Transform tf_tf, tf_tf2;
-  tf_tf.setOrigin(tf::Vector3(odom.pose.pose.position.x,
-      odom.pose.pose.position.y, odom.pose.pose.position.z));
-  tf_tf.setRotation(tf::Quaternion(temp_q[0], temp_q[1], temp_q[2], temp_q[3]));
-
-  tf_tf2.setOrigin(tf::Vector3(0.0, 0.0, 0.0));
-  tf_tf2.setRotation(tf::Quaternion(0.0, 0.0, 0.0, 1.0));
-
-  if (g_legacy_tf) {
-    br_.sendTransform(tf::StampedTransform(
-        tf_tf, odom.header.stamp, g_world_frame, "odom"));
-    br_.sendTransform(tf::StampedTransform(
-        tf_tf2, odom.header.stamp, "odom", g_base_frame));
-  } else {
-    br_.sendTransform(tf::StampedTransform(
-        tf_tf, odom.header.stamp, g_world_frame, g_base_frame));
+  if (publish_tf_) {
+    tf::Transform pose;
+    pose.setOrigin(tf::Vector3(odom.pose.pose.position.x,
+        odom.pose.pose.position.y, odom.pose.pose.position.z));
+    pose.setRotation(tf::Quaternion(temp_q[0], temp_q[1], temp_q[2], temp_q[3]));
+    if (g_legacy_tf) {
+      br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, "odom"));
+      br_.sendTransform(tf::StampedTransform(
+          tf::Transform::getIdentity(), odom.header.stamp, "odom", g_base_frame));
+    } else {
+      br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, g_base_frame));
+    }
   }
 
 

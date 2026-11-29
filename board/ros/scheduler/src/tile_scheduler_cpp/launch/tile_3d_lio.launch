@@ -1,5 +1,6 @@
 <launch>
   <arg name="simulation" default="false"/>
+  <arg name="publish_tf" default="true"/>
   <arg name="auto_initialize_grid" default="true"/>
   <arg name="calibration_file" default=""/>
   <arg name="mode" default="relocation" />
@@ -71,4 +72,5 @@
     <param name="/cloud_to_occupancy_grid/max_obstacle_height" value="1.50"/>
   </group>
   <rosparam if="$(eval arg('calibration_file') != '')" command="load" file="$(arg calibration_file)"/>
+  <param name="/lio/ros/publish_tf" value="$(arg publish_tf)" type="bool"/>
 </launch>

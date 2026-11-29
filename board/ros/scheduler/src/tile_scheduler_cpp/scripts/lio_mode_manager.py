@@ -51,6 +51,7 @@ class LioModeManager:
             "auto_initialize_grid:=" + str(initialize_grid).lower(),
             "calibration_file:=" + rospy.get_param("/transcar/calibration_file", ""),
             "simulation:=" + str(rospy.get_param("/transcar/simulation", False)).lower(),
+            "publish_tf:=" + str(not rospy.get_param("/transcar/continuous_odom_tf", False)).lower(),
             "rviz:=" + str(self._args.rviz).lower(),
             "binary_map:=" + str(self._args.binary_map).lower(),
             "map_relative_dir:=" + self._args.map_relative_dir,

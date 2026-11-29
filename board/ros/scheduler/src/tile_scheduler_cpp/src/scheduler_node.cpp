@@ -144,4 +144,7 @@ bool SchedulerNode::videoStreamingOnline() const {
 }
 
 std::string SchedulerNode::videoPlayUrl() const {
-  return video_streamer
+  return video_streamer_.playUrl();
+}
+
+}  // namespace tile_scheduler_cpp

@@ -600,7 +600,7 @@ Payload（角度方式）：
 
 ```json
 {
-  "frameId": "odom",
+  "frameId": "map",
   "x": 1.0,
   "y": 2.0,
   "z": 0.0,
@@ -612,7 +612,7 @@ Payload（四元数方式）：
 
 ```json
 {
-  "frameId": "odom",
+  "frameId": "map",
   "x": 1.0,
   "y": 2.0,
   "z": 0.0,
@@ -623,7 +623,7 @@ Payload（四元数方式）：
 }
 ```
 
-`x`、`y` 为必填数字，`frameId` 默认 `odom`，`z` 默认 `0.0`。传入 `headingDeg`
+`x`、`y` 为必填数字，`frameId` 默认 `map`，`z` 默认 `0.0`。传入 `headingDeg`
 时优先按角度生成四元数，否则读取 `qx/qy/qz/qw`。急停有效、建图中、路径规划中、
 任务运行中或任务暂停中会拒绝该指令；导航目标话题没有订阅者时也会返回失败。
 
