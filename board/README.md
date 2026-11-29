@@ -31,7 +31,7 @@ bash scripts/local_sim.sh --offline
 
 ## RK3588 实车
 
-在板端目标架构环境中重新构建。设备、标定和现场接管条件确认后启动实车链路。
+在板端目标架构环境中安装 `ros-noetic-mpc-local-planner` 并重新构建。当前导航由 Hybrid A* 生成全局路径，TU Dortmund MPC 负责运输、进梯和有地图点位的出梯动作。设备、标定和现场接管条件确认后启动实车链路。
 
 ```bash
 bash scripts/build.sh --robot-only

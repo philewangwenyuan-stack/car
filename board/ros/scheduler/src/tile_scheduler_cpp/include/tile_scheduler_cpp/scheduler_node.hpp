@@ -356,6 +356,7 @@ private:
   std::string navigation_max_speed_topic_{"/max_speed"};
   std::string navigation_map_topic_{"/tile_navigation_map"};
   std::string in_elevator_goal_topic_{"/in_elevator/goal"};
+  bool mpc_elevator_navigation_{false};
   std::string out_elevator_trigger_service_{"/out_elevator/trigger"};
   double taskNavigationSpeed() const;
   double default_task_speed_mps_{TaskConfig{}.run_speed_mps};

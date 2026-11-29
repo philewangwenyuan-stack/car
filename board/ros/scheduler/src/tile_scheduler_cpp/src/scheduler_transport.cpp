@@ -512,7 +512,7 @@ bool SchedulerNode::startElevatorPickup(std::string& error) {
     {
       std::lock_guard<std::mutex> lock(elevator_mutex_);
       elevator_stage_ = ElevatorStage::Entering;
-      elevator_cabin_may_be_occupied_ = !source_binding.exit_point_id.empty();
+      elevator_cabin_may_be_occupied_ = mpc_elevator_navigation_ || !source_binding.exit_point_id.empty();
       elevator_workflow_message_ = "vehicle entering elevator";
     }
     if (elevator_cancel_.load()) return;
@@ -663,7 +663,6 @@ bool SchedulerNode::startElevatorMotion(const ElevatorMotionGoal& motion_goal,
     std::lock_guard<std::mutex> lock(transport_mutex_);
     task = transport_task_;
     map_id = current_map_id_;
-    transport_phase_ = phase;
   }
   geometry_msgs::PoseStamped goal;
   goal.header.stamp = ros::Time::now();
@@ -674,25 +673,47 @@ bool SchedulerNode::startElevatorMotion(const ElevatorMotionGoal& motion_goal,
   goal.pose.orientation.z = std::sin(motion_goal.pose.theta * 0.5);
   goal.pose.orientation.w = std::cos(motion_goal.pose.theta * 0.5);
 
+  auto tracked_goal = goal;
+  if (mpc_elevator_navigation_) {
+    if (emergency_stop_active_.load() || !lio_bridge_.readyForMap(task.project_id, map_id) ||
+        in_elevator_goal_pub_.getNumSubscribers() == 0U) {
+      error = "elevator MPC requires fresh localization and an active goal subscriber";
+      return false;
+    }
+    try {
+      auto source_goal = goal;
+      source_goal.header.stamp = ros::Time(0);
+      tf_buffer_.transform(source_goal, tracked_goal, "map");
+      tracked_goal.header.stamp = goal.header.stamp;
+    } catch (const tf2::TransformException& issue) {
+      error = std::string("elevator goal transform unavailable: ") + issue.what();
+      return false;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    transport_phase_ = phase;
+  }
+
   latest_path_ = PlannedPath();
   latest_path_.project_id = task.project_id;
   latest_path_.task_id = task.task_id;
   latest_path_.map_id = map_id;
   latest_path_.stamp = goal.header.stamp;
-  latest_path_.points.push_back(goal);
+  latest_path_.points.push_back(tracked_goal);
   task_manager_.setPlannedPath(latest_path_);
   task_manager_.start(latest_path_);
   task_manager_.setOperationState(OperationState::Parking);
   publishNavigationControlMode(0, reason);
   publishNavigationStop(0, reason);
   chassis_.setTaskEnabled(true);
-  in_elevator_goal_pub_.publish(goal);
+  in_elevator_goal_pub_.publish(tracked_goal);
   ROS_INFO_STREAM("Automatic elevator motion goal published: topic="
                   << in_elevator_goal_topic_ << " phase="
                   << (phase == TransportPhase::EnteringElevator ? "enter" : "exit")
-                  << " frame_id=" << goal.header.frame_id
-                  << " x=" << goal.pose.position.x
-                  << " y=" << goal.pose.position.y);
+                  << " frame_id=" << tracked_goal.header.frame_id
+                  << " x=" << tracked_goal.pose.position.x
+                  << " y=" << tracked_goal.pose.position.y);
   error = "ok";
   return true;
 }
@@ -765,6 +786,7 @@ bool SchedulerNode::dispatchAfterElevatorExit(std::string& error) {
     {
       std::lock_guard<std::mutex> lock(elevator_mutex_);
       elevator_task_id_ = 0;
+      elevator_cabin_may_be_occupied_ = false;
     }
     if (!importMapToRadar(workflow.project_id, target_map)) {
       error = "failed to import target-floor map to radar";

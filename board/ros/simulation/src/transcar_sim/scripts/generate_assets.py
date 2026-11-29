@@ -71,7 +71,18 @@ gpu_sensor = f'''
 write_vehicle('vehicle_gpu.sdf', body.replace('</link>', gpu_sensor + '</link>'),
               '<cpu_lidar>false</cpu_lidar>')
 footprint=[[front,-width/2],[-rear,-width/2],[-rear,width/2],[front,width/2]]
-config={'cmu':{'localPlanner':{'vehicleLength':2*max(front,rear),'vehicleWidth':width,'sensorOffsetX':0.,'sensorOffsetY':0.}}, 'move_base':{'global_costmap':{'footprint':footprint},'local_costmap':{'footprint':footprint},'TebLocalPlannerROS':{'wheelbase':L,'min_turning_radius':L/__import__('math').tan(v['max_steering'])+.05,'cmd_angle_instead_rotvel':True,'footprint_model':{'type':'polygon','vertices':footprint}}}}
+config = {
+    'cmu': {'localPlanner': {'vehicleLength': 2 * max(front, rear),
+                             'vehicleWidth': width, 'sensorOffsetX': 0., 'sensorOffsetY': 0.}},
+    'move_base': {
+        'global_costmap': {'footprint': footprint},
+        'local_costmap': {'footprint': footprint},
+        'MpcLocalPlannerROS': {
+            'robot': {'simple_car': {'wheelbase': L}},
+            'footprint_model': {'type': 'polygon', 'vertices': footprint},
+        },
+    },
+}
 (root/'config/geometry.yaml').write_text(yaml.safe_dump(config))
 (root/'config/sim_lio.yaml').write_text(yaml.safe_dump({'lio':{'scan_min_z':max(-.1,.1-v['lidar_z']),'extrinsic':{'lidar_imu':[0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,1.], 'odom_robo':[v['lidar_x'],0.,v['lidar_z'],0.,0.,0.]},'sensor':{'gravity_norm':v['gravity'],'blind':.3},'hash_map':{'hash_capacity':2000000}}}))
 (root/'launch/geometry.launch').write_text(f'''<launch><rosparam command="load" file="$(find transcar_sim)/config/vehicle.yaml"/><node pkg="tf2_ros" type="static_transform_publisher" name="sensor_to_base" args="{-v['lidar_x']} 0 {-v['lidar_z']} 0 0 0 base_laser_link base_link"/></launch>''')

@@ -1,16 +1,17 @@
 <launch>
   <arg name="use_mpc" default="false"/>
-  <!-- Ordinary pose goals are controlled by move_base/TEB. Only one controller may publish /cmd_control. -->
+  <arg name="mpc_elevator_navigation" default="false"/>
+  <!-- The move_base planner is the only /cmd_control producer in the MPC profile. -->
   <arg name="use_cmu" default="false"/>
 
-  <group if="$(arg use_mpc)" ns="mpc">
+  <group if="$(eval arg('use_mpc') and not arg('mpc_elevator_navigation'))" ns="mpc">
     <node name="local_planner" pkg="local_planner" type="local_planner.py" output="screen"/>
     <node name="controller" pkg="local_planner" type="controller.py" output="screen"/>
      <!-- <node name="obsstacle_predict" pkg="obs_param" type="obs_kf" output="log"/> -->
      <!-- <node name="obsstacle_pub" pkg="local_map" type="local_map_pub" output="log"/> -->
   </group>
 
-  <group if="$(arg use_cmu)" ns="cmu">
+  <group if="$(eval arg('use_cmu') and not arg('mpc_elevator_navigation'))" ns="cmu">
     <!-- 传感器相对于车辆后轴中心的X偏移（前为正），单位：米 -->
     <arg name="sensorOffsetX" default="0.0"/>
     <!-- 传感器相对于车辆后轴中心的Y偏移（左为正），单位：米 -->
@@ -168,6 +169,8 @@
   </group>
 
   <node pkg="local_planner" type="controller_test" name="controller" output="log" required="true">
+    <param name="mpc_elevator_navigation" value="$(arg mpc_elevator_navigation)" type="bool"/>
+    <param name="elevator_speed_limit_mps" value="0.10" type="double"/>
     <!-- 静态出梯时间，单位：秒 -->
     <param name="staticOutElevatorTime" type="double" value="3.0" />
     <!-- 是否导航出梯 -->

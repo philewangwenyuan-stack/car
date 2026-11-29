@@ -8,10 +8,14 @@
 
 ## 编译与环境
 
+当前 ROS Noetic 工作区依赖 TU Dortmund 发布的插件。若板端尚未安装，先执行
+`sudo apt-get install ros-noetic-mpc-local-planner`。
+
 ```bash
 bash scripts/build.sh --robot-only
 source scripts/env_real.sh
 rospack find super_lio
+rospack find mpc_local_planner
 rospack find tile_scheduler_cpp
 ```
 
@@ -21,6 +25,13 @@ Livox SDK 使用包内源码本机编译，安装在工程 `.tools/build-deps/us
 ARM64 实车构建使用系统已有 GNU gold 链接器：默认 BFD 在 LIO/PCL 链接阶段持续占用 CPU 而不完成，
 同一对象文件与依赖使用 gold 可正常完成链接。
 不要使用 Livox 厂家的 `build.sh`，其脚本会删除工作空间既有 build/devel/install。
+
+## 运输和电梯导航
+
+- 平时运输使用 Hybrid A* 全局规划和 `mpc_local_planner/MpcLocalPlannerROS` 局部跟踪。MPC 使用 1.2 m 轴距、后轴参考点、车辆多边形和代价地图碰撞检查。底盘接口继续接收 m/s 和前轮转角 rad。
+- 自动电梯流程在门开启后向 `/in_elevator/goal` 派发进梯动作。配置了出梯点时，目标层定位就绪后复用同一动作入口。进出梯底盘速度限幅为 0.10 m/s。手动接管、停止和里程计中断会取消该动作。自动流程仍以位姿、朝向、有效轮速和稳定时间判定到点。未配置出梯点的旧项目继续走原有出梯流程。
+- 平台的 `navigation/in_elevator/goal` 独立操作需要显式自动模式、新鲜定位且无进行中的运输任务。这条独立指令由现场操作者确认门已完全开启，自动跨层任务则沿用调度的门联锁。
+- 普通目标入口和全局轨迹话题分别为 `/move_base_simple/goal` 和 `/move_base/GlobalPlanner/plan`。MPC 局部轨迹通过 `/move_base/MpcLocalPlannerROS/local_plan` 查看。
 
 ## 设备配置及来源
 

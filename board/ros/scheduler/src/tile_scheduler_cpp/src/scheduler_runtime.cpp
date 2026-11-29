@@ -114,22 +114,41 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
   if (map_service_.activeMapId() == "LIVE_MAP" && lio_bridge_.latestMap(grid)) {
     map_service_.setRawMap(grid);
   }
+  TransportPhase transport_phase;
+  {
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    transport_phase = transport_phase_;
+  }
+  const bool mpc_elevator_maneuver = mpc_elevator_navigation_ &&
+      (transport_phase == TransportPhase::EnteringElevator ||
+       transport_phase == TransportPhase::ToElevatorExit);
   const auto operation = task_manager_.runtimeStatus().operation_state;
   if (task_manager_.state() == SchedulerState::Running &&
-      (operation == OperationState::Transporting || operation == OperationState::ReturningToLoading)) {
+      (operation == OperationState::Transporting || operation == OperationState::ReturningToLoading ||
+       mpc_elevator_maneuver)) {
     bool navigation_pose_ready = lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id);
     try {
       const auto transform = tf_buffer_.lookupTransform("map", "base_link", ros::Time(0));
       navigation_pose_ready = navigation_pose_ready &&
           (ros::Time::now() - transform.header.stamp).toSec() < 1.0;
     } catch (const tf2::TransformException&) { navigation_pose_ready = false; }
-    if (!navigation_pose_ready) pauseTask("localization_lost_or_stale");
+    if (!navigation_pose_ready) {
+      if (mpc_elevator_maneuver) {
+        handleElevatorFailure("localization lost during elevator maneuver", 0);
+      } else {
+        pauseTask("localization_lost_or_stale");
+      }
+    }
   }
   const SchedulerState before = task_manager_.state();
   const RobotStatus robot = currentStatus();
   chassis_.traceContext(task_manager_.runtimeStatus(), robot, latest_path_);
   if (task_manager_.tick(robot)) {
-    if (!navigation_retry_used_ && robot.chassis_connected && robot.chassis.valid &&
+    if (mpc_elevator_maneuver) {
+      handleElevatorFailure("no navigation progress during elevator maneuver", 0);
+    } else if (operation == OperationState::Parking) {
+      pauseTask("parking_no_progress");
+    } else if (!navigation_retry_used_ && robot.chassis_connected && robot.chassis.valid &&
         robot.radar_localization_ready && !emergency_stop_active_.load() &&
         !latest_path_.points.empty()) {
       navigation_retry_used_ = true;
@@ -142,7 +161,6 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
       pauseTask("navigation_no_progress");
     }
   }
-  TransportPhase transport_phase;
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
     transport_phase = transport_phase_;

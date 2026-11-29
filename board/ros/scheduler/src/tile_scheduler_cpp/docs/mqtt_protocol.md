@@ -535,8 +535,8 @@ Payload:
 
 ### 5.2.1 指定位置控制
 
-接收到该指令后，调度程序向 ROS 话题 `/in_elevator/goal` 发布
-`geometry_msgs/PoseStamped`。该接口用于电梯内或指定位置的导航目标转发，不修改任务状态。
+当前 MPC 配置下，独立指令需要自动模式、定位有效且无其他运输流程占用导航。调度向 `/in_elevator/goal` 发布
+`geometry_msgs/PoseStamped`，控制器把目标送到 `move_base` 并以 0.10 m/s 限速执行。现场操作者负责确认电梯门完全开启。MQTT 回复确认目标已转发，动作完成以现场状态为准。
 
 Topic:
 

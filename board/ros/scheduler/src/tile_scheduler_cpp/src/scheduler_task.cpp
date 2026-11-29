@@ -359,22 +359,30 @@ bool SchedulerNode::startPlannedPath() {
     chassis_.setTaskEnabled(false);
     return false;
   }
-  publishNavigationControlMode(0, "task_started");
-  publishNavigationStop(0, "task_started");
-
-  chassis_.setTaskEnabled(true);
   bool pass_through;
+  bool elevator_maneuver;
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
     pass_through = transport_task_active_ && transport_phase_ == TransportPhase::ToWaypoint;
+    elevator_maneuver = mpc_elevator_navigation_ && transport_task_active_ &&
+        (transport_phase_ == TransportPhase::EnteringElevator ||
+         transport_phase_ == TransportPhase::ToElevatorExit);
   }
+  if (elevator_maneuver && (emergency_stop_active_.load() || in_elevator_goal_pub_.getNumSubscribers() == 0U)) {
+    task_manager_.planningFailed("elevator_navigation_unavailable");
+    return false;
+  }
+  publishNavigationControlMode(0, "task_started");
+  publishNavigationStop(0, "task_started");
+  chassis_.setTaskEnabled(true);
   navigation_retry_used_ = false;
   task_manager_.start(latest_path_, pass_through);
-  task_manager_.setOperationState(OperationState::Transporting);
+  task_manager_.setOperationState(elevator_maneuver ? OperationState::Parking : OperationState::Transporting);
   geometry_msgs::PoseStamped goal = latest_path_.points.back();
   goal.header.stamp = ros::Time::now();
-  navigation_goal_pub_.publish(goal);
-  ROS_INFO_STREAM("Navigation target point published: topic=" << navigation_goal_topic_
+  const auto& goal_pub = elevator_maneuver ? in_elevator_goal_pub_ : navigation_goal_pub_;
+  goal_pub.publish(goal);
+  ROS_INFO_STREAM("Navigation target point published: topic=" << goal_pub.getTopic()
                   << " task_id=" << latest_path_.task_id
                   << " map_id=" << latest_path_.map_id
                   << " x=" << goal.pose.position.x

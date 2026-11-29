@@ -8,6 +8,10 @@
 #include <chrono>
 #include <ros/ros.h>
 #include <locale.h>
+#include <memory>
+
+#include <actionlib/client/simple_action_client.h>
+#include <move_base_msgs/MoveBaseAction.h>
 
 #include <message_filters/subscriber.h>
 #include <message_filters/synchronizer.h>
@@ -67,10 +71,6 @@ double stopTime = 0;
 
 bool receivedCmdVel = false;
 bool receivedOdom = false;
-
-double inElevatorGoalX = 0;
-double inElevatorGoalY = 0;
-double inElevatorGoalYaw = 0;
 
 bool outElevatorMode = false;
 double outElevatorStartTime = 0.0;
@@ -155,16 +155,6 @@ void stopHandler(const std_msgs::Int8::ConstPtr& stop)
     stopTime = ros::Time::now().toSec();
 }
 
-void inElevatorGoalCallback(const geometry_msgs::PoseStamped::ConstPtr& goal)
-{
-    // 记录进电梯时的电梯点位置与朝向
-    inElevatorGoalX = goal->pose.position.x;
-    inElevatorGoalY = goal->pose.position.y;
-    inElevatorGoalYaw = tf::getYaw(goal->pose.orientation);
-    ROS_INFO("In elevator: goal (%.2f, %.2f, yaw=%.2f)",
-        inElevatorGoalX, inElevatorGoalY, inElevatorGoalYaw);
-}
-
 bool outElevatorCallback(std_srvs::Trigger::Request&, std_srvs::Trigger::Response& res)
 {
     tinyMovePhase = 1;
@@ -216,11 +206,66 @@ int main(int argc, char** argv)
 
     ros::Subscriber sub_cmd_vel = nh.subscribe("/cmd_control", 5, &cmd_velCallback);
 
-    ros::Subscriber sub_handle_data = nh.subscribe("/handle_data", 5, &handle_dataCallback);
+    using ElevatorActionClient = actionlib::SimpleActionClient<move_base_msgs::MoveBaseAction>;
+    std::unique_ptr<ElevatorActionClient> elevatorClient;
+    std::unique_ptr<geometry_msgs::PoseStamped> pendingElevatorGoal;
+    ros::WallTime elevatorGoalReceivedAt;
+    bool elevatorActionOutstanding = false;
+    bool elevatorActionAccepted = false;
+    const double elevatorSpeedLimit = nhPrivate.param("elevator_speed_limit_mps", 0.10);
 
-    ros::Subscriber subStop = nh.subscribe<std_msgs::Int8> ("/stop", 5, stopHandler);
+    const auto cancelElevatorGoal = [&]() {
+        pendingElevatorGoal.reset();
+        if (elevatorActionOutstanding) {
+            elevatorClient->cancelGoal();
+            elevatorClient->stopTrackingGoal();
+            elevatorActionOutstanding = elevatorActionAccepted = false;
+            receivedCmdVel = false;
+        }
+    };
 
-    ros::Subscriber subElevatorGoal = nh.subscribe<geometry_msgs::PoseStamped>("/in_elevator/goal", 5, &inElevatorGoalCallback);
+    ros::Subscriber sub_handle_data = nh.subscribe<std_msgs::Int8>("/handle_data", 5,
+        [&](const std_msgs::Int8::ConstPtr& status) {
+            handle_dataCallback(status);
+            if (handleMode) cancelElevatorGoal();
+        });
+    ros::Subscriber subStop = nh.subscribe<std_msgs::Int8>("/stop", 5,
+        [&](const std_msgs::Int8::ConstPtr& stop) {
+            stopHandler(stop);
+            if (safetyStop != 0) cancelElevatorGoal();
+        });
+
+    ros::Subscriber subElevatorGoal;
+    const bool useMpcForElevator = nhPrivate.param("mpc_elevator_navigation", false);
+    if (useMpcForElevator) {
+        elevatorClient.reset(new ElevatorActionClient(nh, "/move_base", false));
+        subElevatorGoal = nh.subscribe<geometry_msgs::PoseStamped>(
+            nhPrivate.param<std::string>("in_elevator_goal_topic", "/in_elevator/goal"), 1,
+            [&](const geometry_msgs::PoseStamped::ConstPtr& goal) {
+                const auto& p = goal->pose.position;
+                const auto& q = goal->pose.orientation;
+                const double normSquared = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
+                if (goal->header.frame_id.empty() || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                    !std::isfinite(normSquared) || normSquared < 1e-9) {
+                    ROS_WARN("Ignoring invalid in-elevator goal");
+                    return;
+                }
+                std::unique_ptr<geometry_msgs::PoseStamped> mapGoal(new geometry_msgs::PoseStamped(*goal));
+                if (goal->header.frame_id != "map") {
+                    auto source = *goal;
+                    source.header.stamp = ros::Time(0);
+                    try {
+                        transformListener.transformPose("map", source, *mapGoal);
+                    } catch (const tf::TransformException& error) {
+                        ROS_WARN_STREAM("Ignoring in-elevator goal without a map transform: " << error.what());
+                        return;
+                    }
+                }
+                pendingElevatorGoal = std::move(mapGoal);
+                elevatorGoalReceivedAt = ros::WallTime::now();
+                receivedCmdVel = false;
+            });
+    }
 
     // 服务用独立 CallbackQueue + 线程，话题回调仍走主循环 spinOnce
     ros::CallbackQueue serviceQueue;
@@ -277,6 +322,34 @@ int main(int argc, char** argv)
             tinyMovePhase = 0;
         }
 
+        const bool freshOdom = receivedOdom && currentTime - odomTime < 1.0 &&
+                               currentTime - odomTime >= -0.1;
+        if (elevatorActionOutstanding && !freshOdom) cancelElevatorGoal();
+        if (pendingElevatorGoal) {
+            if ((ros::WallTime::now() - elevatorGoalReceivedAt).toSec() > 1.0) {
+                pendingElevatorGoal.reset();
+                ROS_WARN("In-elevator goal expired before MPC was ready");
+            } else if (!handleMode && safetyStop == 0 && freshOdom && elevatorClient->isServerConnected()) {
+                move_base_msgs::MoveBaseGoal goal;
+                goal.target_pose = *pendingElevatorGoal;
+                pendingElevatorGoal.reset();
+                elevatorActionOutstanding = true;
+                elevatorActionAccepted = false;
+                receivedCmdVel = false;
+                elevatorClient->sendGoal(goal,
+                    [&](const actionlib::SimpleClientGoalState& state,
+                        const move_base_msgs::MoveBaseResultConstPtr&) {
+                        elevatorActionOutstanding = elevatorActionAccepted = false;
+                        receivedCmdVel = false;
+                        ROS_INFO_STREAM("In-elevator MPC action ended: " << state.toString());
+                    },
+                    [&]() {
+                        elevatorActionAccepted = true;
+                        receivedCmdVel = false;
+                    });
+            }
+        }
+
         double vx = latestCmdVel.linear.x;
         double vw = latestCmdVel.angular.z;
 
@@ -285,8 +358,18 @@ int main(int argc, char** argv)
             vx = 0;
             vw = 0;
         }
+        if ((useMpcForElevator && !freshOdom) || pendingElevatorGoal ||
+            (elevatorActionOutstanding && !elevatorActionAccepted) ||
+            !std::isfinite(vx) || !std::isfinite(vw)) {
+            vx = 0;
+            vw = 0;
+        }
 
         vx = std::max(-taskSpeedLimit, std::min(taskSpeedLimit, vx));
+        if (elevatorActionOutstanding) {
+            const double limit = std::isfinite(elevatorSpeedLimit) ? std::max(0.0, elevatorSpeedLimit) : 0.0;
+            vx = std::max(-limit, std::min(limit, vx));
+        }
         vx = std::min(vx, maxForwardSpeed);
         if (vx < -0.25) vx = -0.2;
         // if (vw < 0.01) vw = 0.0;

@@ -1,0 +1,69 @@
+MpcLocalPlannerROS:
+  odom_topic: /odom
+  robot:
+    type: simple_car
+    simple_car:
+      wheelbase: 1.2
+      front_wheel_driving: false
+      max_vel_x: 0.25
+      max_vel_x_backwards: 0.20
+      max_steering_angle: 0.78
+      acc_lim_x: 0.30
+      dec_lim_x: 0.30
+      max_steering_rate: 0.50
+
+  footprint_model:
+    type: polygon
+    vertices: [[1.65, -0.6], [-0.45, -0.6], [-0.45, 0.6], [1.65, 0.6]]
+    is_footprint_dynamic: false
+  collision_avoidance:
+    min_obstacle_dist: 0.10
+    force_inclusion_dist: 0.50
+    cutoff_dist: 2.50
+    enable_dynamic_obstacles: false
+    include_costmap_obstacles: true
+    costmap_obstacles_behind_robot_dist: 3.0
+    collision_check_no_poses: 10
+    collision_check_min_resolution_angular: 0.10
+
+  grid:
+    type: fd_grid
+    grid_size_ref: 18
+    dt_ref: 0.30
+    xf_fixed: [true, true, true]
+    warm_start: true
+    variable_grid:
+      enable: true
+      min_dt: 0.10
+      max_dt: 0.80
+      grid_adaptation:
+        enable: true
+        min_grid_size: 6
+        max_grid_size: 28
+        dt_hyst_ratio: 0.15
+  planning:
+    objective:
+      type: minimum_time_via_points
+      minimum_time_via_points:
+        via_points_ordered: true
+        position_weight: 4.0
+        orientation_weight: 0.0
+  controller:
+    outer_ocp_iterations: 1
+    xy_goal_tolerance: 0.12
+    yaw_goal_tolerance: 0.14
+    global_plan_overwrite_orientation: false
+    global_plan_prune_distance: 0.5
+    global_plan_viapoint_sep: 0.35
+    allow_init_with_backward_motion: true
+    max_global_plan_lookahead_dist: 1.5
+  solver:
+    type: ipopt
+    ipopt:
+      iterations: 60
+      max_cpu_time: 0.14
+      ipopt_numeric_options:
+        tol: 0.0001
+      ipopt_string_options:
+        linear_solver: mumps
+        hessian_approximation: limited-memory

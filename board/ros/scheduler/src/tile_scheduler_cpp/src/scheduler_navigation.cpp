@@ -374,6 +374,42 @@ bool SchedulerNode::publishInElevatorGoal(double x,
   goal.pose.orientation.y = qy / norm;
   goal.pose.orientation.z = qz / norm;
   goal.pose.orientation.w = qw / norm;
+  if (mpc_elevator_navigation_) {
+    const auto state = task_manager_.state();
+    if (state == SchedulerState::Mapping || state == SchedulerState::Planning ||
+        state == SchedulerState::Running || state == SchedulerState::Paused) {
+      error = "a task already owns the navigation controller";
+      return false;
+    }
+    bool elevator_workflow_active;
+    {
+      std::lock_guard<std::mutex> lock(transport_mutex_);
+      elevator_workflow_active = transport_task_active_;
+    }
+    const auto localization = lio_bridge_.latestStatus();
+    const double pose_age = (ros::Time::now() - localization.stamp).toSec();
+    if (elevator_workflow_active || emergency_stop_active_.load() ||
+        navigation_control_mode_.load() != 0 || !localization.radar_localization_ready ||
+        pose_age < -0.1 || pose_age >= 1.0) {
+      error = "in-elevator goal requires no active transport workflow, automatic mode and fresh localization";
+      return false;
+    }
+    if (in_elevator_goal_pub_.getNumSubscribers() == 0U) {
+      error = "in-elevator MPC goal subscriber is unavailable";
+      return false;
+    }
+    try {
+      geometry_msgs::PoseStamped map_goal;
+      auto source_goal = goal;
+      source_goal.header.stamp = ros::Time(0);
+      tf_buffer_.transform(source_goal, map_goal, "map");
+    } catch (const tf2::TransformException& issue) {
+      error = std::string("in-elevator goal transform unavailable: ") + issue.what();
+      return false;
+    }
+    publishNavigationStop(0, "mqtt_in_elevator_goal");
+    chassis_.setTaskEnabled(true);
+  }
   in_elevator_goal_pub_.publish(goal);
   error = "published";
   ROS_INFO_STREAM("In-elevator goal published: topic=" << in_elevator_goal_topic_

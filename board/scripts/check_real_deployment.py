@@ -89,6 +89,7 @@ try:
     assert rospy.get_param('/lio/wheel/enabled') is False
     results['tf_chain_available'] = True
     rospy.wait_for_service('/move_base/make_plan', timeout=30)
+    assert rospy.get_param('/move_base/base_local_planner') == 'mpc_local_planner/MpcLocalPlannerROS'
     results['navigation_plugins_loaded'] = True
     rospy.wait_for_service('/lio/get_3dmap', timeout=10)
     saved = rospy.ServiceProxy('/lio/get_3dmap', GetMap)(0, False, str(output), 'stationary')

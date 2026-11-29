@@ -3,6 +3,7 @@
   <arg name="override_config" default=""/>
   <arg name="simulation" default="false"/>
   <arg name="lio_base_link_tf" default="false"/>
+  <arg name="mpc_elevator_navigation" default="false"/>
   <arg name="lio_wheel_fusion_localization" default="false"/>
   <arg name="sim_elevator_physical" default="false"/>
   <arg name="plc_host" default="192.168.6.6"/>
@@ -54,6 +55,7 @@
     <param name="mqtt_network_latency_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
     <param name="elevator_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
     <param name="simulation" value="$(arg simulation)"/>
+    <param name="mpc_elevator_navigation" value="$(arg mpc_elevator_navigation)" type="bool"/>
     <param name="lio_wheel_fusion_localization" value="$(arg lio_wheel_fusion_localization)" type="bool"/>
     <param name="sim_elevator_physical" value="$(arg sim_elevator_physical)"/>
     <param name="simulation_plc_host" value="$(arg plc_host)"/>

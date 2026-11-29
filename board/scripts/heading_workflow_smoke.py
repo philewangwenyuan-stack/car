@@ -136,7 +136,7 @@ try:
     client = actionlib.SimpleActionClient('/move_base', MoveBaseAction)
     assert client.wait_for_server(rospy.Duration(60))
     rospy.wait_for_service('/move_base/make_plan', timeout=30)
-    assert rospy.get_param('/move_base/base_local_planner') == 'teb_local_planner/TebLocalPlannerROS'
+    assert rospy.get_param('/move_base/base_local_planner') == 'mpc_local_planner/MpcLocalPlannerROS'
     assert '/cmu/pathFollower' not in __import__('rosnode').get_node_names()
     from sensor_msgs.msg import LaserScan
     scan=rospy.wait_for_message('/scan',LaserScan,timeout=5)

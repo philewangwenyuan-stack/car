@@ -47,6 +47,29 @@ class RepositoryLayoutTests(unittest.TestCase):
         for launch in (robot, scheduler):
             self.assertIsNone(launch.find(".//node[@pkg='slamware_ros_sdk']"))
 
+    def test_current_real_and_sim_use_one_mpc_pipeline_for_elevator_and_transport(self):
+        nav = ROOT / "ros/navigation/src/2dnavigation"
+        carlike = nav / "teb_local_planner_tutorials"
+        drive = ET.parse(carlike / "launch/robot_carlike_drive.launch")
+        plugin = "mpc_local_planner/MpcLocalPlannerROS"
+        self.assertEqual(drive.find("./arg[@name='local_planner']").get("default"), plugin)
+        self.assertEqual(drive.find(".//param[@name='base_local_planner']").get("value"), "$(arg local_planner)")
+        self.assertEqual(drive.find(".//param[@name='base_global_planner']").get("value"),
+                         "hybrid_astar_planner/PosePlanner")
+        self.assertEqual(drive.find(".//remap[@from='cmd_vel_origin']").get("to"), "/cmd_control")
+        self.assertTrue((carlike / "cfg/carlike/mpc_local_planner_params.yaml").is_file())
+
+        controller = ET.parse(nav / "mpc_d_cbf/local_planner/launch/local_planner.launch")
+        self.assertEqual(controller.find(".//param[@name='elevator_speed_limit_mps']").get("value"), "0.10")
+        launches = [SCHEDULER / "tile_scheduler_cpp/launch/real_robot.launch",
+                    ROOT / "ros/simulation/src/transcar_sim/launch/runtime.launch"]
+        for launch in launches:
+            root = ET.parse(launch)
+            selector = ".//include[@file='$(find local_planner)/launch/local_planner.launch']"
+            self.assertTrue(any(node.get("value") == "true"
+                                for node in root.findall(selector + "/arg[@name='mpc_elevator_navigation']")),
+                            launch)
+
     def test_local_sim_dry_run_resolves_moved_configuration_and_maps(self):
         command = [sys.executable, str(ROOT / "scripts/local_sim.py"),
                    "--dry-run", "--offline", "--scene", "two_floor"]

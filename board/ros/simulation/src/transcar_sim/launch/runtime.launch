@@ -68,6 +68,7 @@
       <arg name="plc_host" value="$(arg plc_host)"/>
       <arg name="plc_port" value="$(eval 1502 if arg('mode') == 'sim' else 502)"/>
       <arg name="lio_mode" value="$(arg lio_mode)"/>
+      <arg name="mpc_elevator_navigation" value="$(arg navigation)"/>
       <arg name="lio_map_dir" value="$(arg map_directory)"/>
       <arg name="lio_map_relative_dir" value="$(arg map_relative_dir)"/>
       <arg name="lio_map_name" value="loc_$(arg map_name).pcd"/>
@@ -76,10 +77,12 @@
     <group if="$(arg navigation)">
       <remap from="/speed" to="/max_speed"/>
       <include file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch"/>
-      <include file="$(find local_planner)/launch/local_planner.launch"/>
+      <include file="$(find local_planner)/launch/local_planner.launch">
+        <arg name="mpc_elevator_navigation" value="true"/>
+      </include>
       <rosparam command="load" file="$(find transcar_sim)/config/geometry.yaml"/>
       <group if="$(eval arg('mode') == 'sim')">
-        <param name="/move_base/TebLocalPlannerROS/max_vel_x" value="$(arg sim_max_forward_speed_mps)" type="double"/>
+        <param name="/move_base/MpcLocalPlannerROS/robot/simple_car/max_vel_x" value="$(arg sim_max_forward_speed_mps)" type="double"/>
         <param name="/controller/max_forward_speed_mps" value="$(arg sim_max_forward_speed_mps)" type="double"/>
       </group>
     </group>

@@ -9,25 +9,30 @@
   - rviz view
  -->
 <launch>
-  <arg name="controller_frequency" default="10.0"/>
+  <arg name="controller_frequency" default="5.0"/>
+  <arg name="local_planner" default="mpc_local_planner/MpcLocalPlannerROS"/>
 
         <!--  ************** Global Parameters ***************  -->
         <!-- /use_sim_time is owned by the unified runtime launcher. -->
 
         <!--  ************** Navigation ***************  -->
-	<node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+	<node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen"
+        required="$(eval arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')">
 
 		<param name="controller_frequency" type="double" value="$(arg controller_frequency)" />
-        <param name="base_local_planner" value="teb_local_planner/TebLocalPlannerROS" />
+        <param name="base_local_planner" value="$(arg local_planner)" />
         <param name="controller_patience" value="15.0" />
         <param name="recovery_behavior_enabled" value="false" />
-        <!-- Angular z is a steering angle from the carlike TEB plugin. -->
+        <!-- The carlike planner emits front-wheel steering angle in angular.z. -->
         <remap from="cmd_vel_origin" to="/cmd_control" />
   	  	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="global_costmap" />
   	 	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="local_costmap" />
   		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/local_costmap_params.yaml" command="load" />
   		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/global_costmap_params.yaml" command="load" />
-  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/teb_local_planner_params.yaml" command="load" />
+        <rosparam if="$(eval arg('local_planner') == 'teb_local_planner/TebLocalPlannerROS')"
+                  file="$(find teb_local_planner_tutorials)/cfg/carlike/teb_local_planner_params.yaml" command="load" />
+        <rosparam if="$(eval arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')"
+                  file="$(find teb_local_planner_tutorials)/cfg/carlike/mpc_local_planner_params.yaml" command="load"/>
 
 		<param name="base_global_planner" value="hybrid_astar_planner/PosePlanner" />
         <param name="PosePlanner/min_turning_radius" value="1.22" />

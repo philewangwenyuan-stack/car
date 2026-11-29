@@ -50,6 +50,7 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   pnh_.param<std::string>("navigation_max_speed_topic", navigation_max_speed_topic_, "/max_speed");
   pnh_.param<std::string>("navigation_map_topic", navigation_map_topic_,
                           "/tile_navigation_map");
+  pnh_.param("mpc_elevator_navigation", mpc_elevator_navigation_, false);
   pnh_.param<std::string>("in_elevator_goal_topic", in_elevator_goal_topic_,
                           "/in_elevator/goal");
   pnh_.param<std::string>("out_elevator_trigger_service",

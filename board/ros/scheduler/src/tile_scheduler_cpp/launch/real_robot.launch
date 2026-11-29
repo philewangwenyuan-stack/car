@@ -56,6 +56,7 @@
     <arg name="offline" value="$(arg offline)"/>
     <arg name="simulation" value="false"/>
     <arg name="lio_base_link_tf" value="$(eval not arg('original_navigation'))"/>
+    <arg name="mpc_elevator_navigation" value="$(eval arg('navigation') and not arg('original_navigation'))"/>
     <arg name="lio_wheel_fusion_localization" value="$(eval arg('lio_wheel_fusion_localization') and not arg('original_navigation') and not arg('offline'))"/>
     <arg name="plc_host" value="$(arg plc_host)"/>
     <arg name="plc_port" value="$(arg plc_port)"/>
@@ -78,7 +79,9 @@
     <include unless="$(arg original_navigation)" file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch">
       <arg name="controller_frequency" value="$(arg controller_frequency)"/>
     </include>
-    <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch"/>
+    <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch">
+      <arg name="mpc_elevator_navigation" value="true"/>
+    </include>
     <group if="$(arg original_navigation)">
       <group>
         <!-- rotate_recovery emits yaw rate, while the chassis expects steering angle. -->

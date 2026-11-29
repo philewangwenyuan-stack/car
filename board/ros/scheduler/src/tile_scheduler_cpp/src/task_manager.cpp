@@ -205,7 +205,8 @@ bool TaskManager::tick(const RobotStatus& robot) {
     progress_pose_ = robot.pose;
   }
   const bool stalled = stall_timeout_ > 0 && (now-progress_stamp_).toSec() >= stall_timeout_ &&
-      (operation_state_ == OperationState::Transporting || operation_state_ == OperationState::ReturningToLoading);
+      (operation_state_ == OperationState::Transporting ||
+       operation_state_ == OperationState::ReturningToLoading || operation_state_ == OperationState::Parking);
   if (stalled) progress_stamp_ = now;
   if (final_goal && !pass_through_) {
     const auto& q = active_path_.points.back().pose.orientation;
