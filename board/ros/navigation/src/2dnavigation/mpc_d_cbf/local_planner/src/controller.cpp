@@ -45,7 +45,6 @@ ros::Publisher pubOutElevator;
 ros::Publisher pubTinyStop, pubChassisCommand;
 
 nav_msgs::Path pathMoved;
-bool recordPathFromControllerOdom = true;
 std_msgs::Float32 linear_x_speed;
 std_msgs::Float32 angular_z_speed;
 
@@ -107,24 +106,30 @@ void printCurrentTime() {
 
 
 
-void movedPathCallback(const nav_msgs::Odometry::ConstPtr& odomIn)
-{
-    if (odomIn->header.frame_id != pathMoved.header.frame_id) pathMoved.poses.clear();
-    pathMoved.header = odomIn->header;
-    geometry_msgs::PoseStamped pathPose;
-    pathPose.header = odomIn->header;
-    pathPose.pose = odomIn->pose.pose;
-    pathMoved.poses.push_back(pathPose);
-}
-
-void odomCallback(const nav_msgs::Odometry::ConstPtr& odomIn)
+void odomCallback(const nav_msgs::Odometry::ConstPtr& odomIn,
+                  const tf::TransformListener& transformListener)
 {
     odomTime = odomIn->header.stamp.toSec();
     receivedOdom = true;
     curOdomX = odomIn->pose.pose.position.x;
     curOdomY = odomIn->pose.pose.position.y;
     curOdomYaw = tf::getYaw(odomIn->pose.pose.orientation);
-    if (recordPathFromControllerOdom) movedPathCallback(odomIn);
+
+    geometry_msgs::PoseStamped pathPose;
+    pathPose.header = odomIn->header;
+    pathPose.pose = odomIn->pose.pose;
+    if (pathPose.header.frame_id != "map") {
+        try {
+            geometry_msgs::PoseStamped mapPose;
+            transformListener.transformPose("map", pathPose, mapPose);
+            pathPose = mapPose;
+        } catch (const tf::TransformException& error) {
+            ROS_WARN_STREAM_THROTTLE(5.0, "Cannot record moved path in map: " << error.what());
+            return;
+        }
+    }
+    pathMoved.header = pathPose.header;
+    pathMoved.poses.push_back(pathPose);
 }
 
 void cmd_velCallback(const geometry_msgs::Twist::ConstPtr& cmd_vel)
@@ -203,13 +208,11 @@ int main(int argc, char** argv)
     pubOutElevator = nh.advertise<geometry_msgs::PoseStamped> ("/out_elevator/goal", 5);
 
     ros::Subscriber subTaskSpeed = nh.subscribe("/max_speed", 1, taskSpeedCallback);
-    ros::Subscriber subOdom = nh.subscribe("/odom", 5, &odomCallback);
-    const auto movedPathTopic = nhPrivate.param<std::string>("moved_path_odom_topic", "/odom");
-    ros::Subscriber subMovedPathOdom;
-    recordPathFromControllerOdom = movedPathTopic == "/odom";
-    if (!recordPathFromControllerOdom) {
-        subMovedPathOdom = nh.subscribe(movedPathTopic, 5, &movedPathCallback);
-    }
+    tf::TransformListener transformListener;
+    ros::Subscriber subOdom = nh.subscribe<nav_msgs::Odometry>("/odom", 5,
+        [&transformListener](const nav_msgs::Odometry::ConstPtr& odom) {
+            odomCallback(odom, transformListener);
+        });
 
     ros::Subscriber sub_cmd_vel = nh.subscribe("/cmd_control", 5, &cmd_velCallback);
 

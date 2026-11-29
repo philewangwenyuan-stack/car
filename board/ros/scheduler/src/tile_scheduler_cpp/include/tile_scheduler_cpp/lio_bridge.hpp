@@ -9,7 +9,6 @@
 #include <std_msgs/String.h>
 #include <std_msgs/Header.h>
 #include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_broadcaster.h>
 
 #include <mutex>
 #include <cstdint>
@@ -42,17 +41,11 @@ public:
 private:
   void mapCallback(const nav_msgs::OccupancyGridConstPtr& msg);
   void odomCallback(const nav_msgs::OdometryConstPtr& msg);
-  void publishSynchronizedOdom(const ros::TimerEvent&);
-  void updateOdomLocked(const nav_msgs::OdometryConstPtr& msg);
   void initialPoseCallback(const geometry_msgs::PoseWithCovarianceStampedConstPtr& msg);
   void lioModeCallback(const std_msgs::StringConstPtr& msg);
 
   void localizationResult(const std_msgs::HeaderConstPtr& msg);
-  bool publishMapCorrection(const nav_msgs::Odometry& pose);
   tf2_ros::Buffer& tf_buffer_;
-  tf2_ros::TransformBroadcaster tf_broadcaster_;
-  bool continuous_odom_tf_{false};
-  nav_msgs::OdometryConstPtr pending_odom_;
   std::string lio_mode_, localization_project_, localization_map_;
   bool map_loaded_{false}, match_confirmed_{false};
   ros::Time initial_request_stamp_;
@@ -77,7 +70,6 @@ private:
   ros::Subscriber odom_sub_;
   ros::Subscriber initial_pose_sub_;
   ros::Subscriber lio_mode_sub_;
-  ros::Timer odom_sync_timer_;
 };
 
 }  // namespace tile_scheduler_cpp

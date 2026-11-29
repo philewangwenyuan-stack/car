@@ -43,7 +43,6 @@ include_directories(
 add_executable(tile_scheduler_node
   src/main.cpp
   src/lio_bridge.cpp
-  src/wheel_odometry.cpp
   src/chassis_controller.cpp
   src/elevator_client.cpp
   src/elevator_simulation.cpp

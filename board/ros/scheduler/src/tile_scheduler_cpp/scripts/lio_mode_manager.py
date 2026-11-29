@@ -43,6 +43,9 @@ class LioModeManager:
         return self.switch(self._args.initial_mode, initialize_grid=True)[0]
 
     def _command(self, mode, initialize_grid):
+        base_link_tf = rospy.get_param("/transcar/lio_base_link_tf", False)
+        wheel_fusion = (base_link_tf and mode == "relocation"
+                        and rospy.get_param("/transcar/lio_wheel_fusion_localization", False))
         return [
             "roslaunch",
             "tile_scheduler_cpp",
@@ -51,7 +54,8 @@ class LioModeManager:
             "auto_initialize_grid:=" + str(initialize_grid).lower(),
             "calibration_file:=" + rospy.get_param("/transcar/calibration_file", ""),
             "simulation:=" + str(rospy.get_param("/transcar/simulation", False)).lower(),
-            "publish_tf:=" + str(not rospy.get_param("/transcar/continuous_odom_tf", False)).lower(),
+            "base_link_tf:=" + str(base_link_tf).lower(),
+            "wheel_fusion_enabled:=" + str(wheel_fusion).lower(),
             "rviz:=" + str(self._args.rviz).lower(),
             "binary_map:=" + str(self._args.binary_map).lower(),
             "map_relative_dir:=" + self._args.map_relative_dir,

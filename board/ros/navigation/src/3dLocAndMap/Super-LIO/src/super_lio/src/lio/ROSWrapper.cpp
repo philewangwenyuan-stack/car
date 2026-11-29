@@ -229,7 +229,6 @@ std::string lidarTypeToString(int type) {
 }
 
 ROSWrapper::ROSWrapper(){
-  nh_.param("/lio/ros/publish_tf", publish_tf_, true);
   ros::SubscribeOptions ops;
   ops.transport_hints = ros::TransportHints().tcpNoDelay();
   
@@ -739,18 +738,16 @@ void ROSWrapper::pub_odom(const NavState& state, bool re_path){
   }
 
   pub_odom_.publish(odom);    // imu frame -> lidar frequency
-  if (publish_tf_) {
-    tf::Transform pose;
-    pose.setOrigin(tf::Vector3(odom.pose.pose.position.x,
-        odom.pose.pose.position.y, odom.pose.pose.position.z));
-    pose.setRotation(tf::Quaternion(temp_q[0], temp_q[1], temp_q[2], temp_q[3]));
-    if (g_legacy_tf) {
-      br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, "odom"));
-      br_.sendTransform(tf::StampedTransform(
-          tf::Transform::getIdentity(), odom.header.stamp, "odom", g_base_frame));
-    } else {
-      br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, g_base_frame));
-    }
+  tf::Transform pose;
+  pose.setOrigin(tf::Vector3(odom.pose.pose.position.x,
+      odom.pose.pose.position.y, odom.pose.pose.position.z));
+  pose.setRotation(tf::Quaternion(temp_q[0], temp_q[1], temp_q[2], temp_q[3]));
+  if (g_legacy_tf) {
+    br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, "odom"));
+    br_.sendTransform(tf::StampedTransform(
+        tf::Transform::getIdentity(), odom.header.stamp, "odom", g_base_frame));
+  } else {
+    br_.sendTransform(tf::StampedTransform(pose, odom.header.stamp, g_world_frame, g_base_frame));
   }
 
 

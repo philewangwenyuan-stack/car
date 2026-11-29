@@ -37,7 +37,6 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
       task_manager_(pnh_),
       task_execution_logger_(pnh_),
       chassis_(pnh_),
-      wheel_odometry_(pnh_, chassis_),
       elevator_(pnh_),
       file_management_(pnh_),
       radar_(pnh_),

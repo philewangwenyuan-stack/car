@@ -14,6 +14,7 @@ os.environ['ROS_IP'] = '127.0.0.1'
 os.environ.pop('ROS_HOSTNAME', None)
 import roslaunch
 import rospy
+import tf2_ros
 from livox_ros_driver2.msg import CustomMsg
 from nav_msgs.msg import OccupancyGrid, Odometry
 from sensor_msgs.msg import Imu, LaserScan
@@ -35,7 +36,7 @@ override.write_text(yaml.safe_dump({
 uuid = roslaunch.rlutil.get_or_generate_uuid(None, False)
 roslaunch.configure_logging(uuid)
 launch_file = str(SCHEDULER / 'launch/real_robot.launch')
-args = ['offline:=true', 'lio_mode:=mapping', 'continuous_odom_tf:=false',
+args = ['offline:=true', 'lio_mode:=mapping',
         'navigation:=true', 'override_config:=' + str(override),
         'state_dir:=' + str(output / 'state'), 'log_dir:=' + str(output),
         'map_dir:=' + str(output), 'map_name:=stationary']
@@ -68,6 +69,8 @@ try:
     assert rospy.get_param('/tile_scheduler_cpp/chassis_modbus_tcp_enabled') is False
     assert rospy.get_param('/tile_scheduler_cpp/mqtt_use_ros_transport') is True
     assert rospy.get_param('/use_sim_time') is False
+    tf_buffer = tf2_ros.Buffer()
+    tf_listener = tf2_ros.TransformListener(tf_buffer)
     subscribers = [rospy.Subscriber(topic, cls, receive, topic, queue_size=5)
                    for topic, cls in [('/livox/lidar', CustomMsg), ('/livox/imu', Imu),
                                       ('/lio/odom', Odometry), ('/scan', LaserScan),
@@ -79,6 +82,12 @@ try:
     results['lidar_points'] = last['/livox/lidar'].point_num
     results['odom_frame'] = last['/lio/odom'].header.frame_id
     results['base_frame'] = last['/lio/odom'].child_frame_id
+    assert (results['odom_frame'], results['base_frame']) == ('odom', 'base_link')
+    lio_stamp = last['/lio/odom'].header.stamp
+    for target, source in (('map', 'odom'), ('odom', 'base_link'), ('base_link', 'base_laser_link')):
+        tf_buffer.lookup_transform(target, source, lio_stamp, rospy.Duration(5))
+    assert rospy.get_param('/lio/wheel/enabled') is False
+    results['tf_chain_available'] = True
     rospy.wait_for_service('/move_base/make_plan', timeout=30)
     results['navigation_plugins_loaded'] = True
     rospy.wait_for_service('/lio/get_3dmap', timeout=10)

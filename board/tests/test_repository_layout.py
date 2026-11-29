@@ -58,21 +58,26 @@ class RepositoryLayoutTests(unittest.TestCase):
         self.assertTrue(configuration.is_file())
         self.assertEqual((lio / relative).resolve(), ROOT / "maps/two_floor")
 
-    def test_real_launch_gives_wheel_odometry_exclusive_default_ownership(self):
+    def test_real_launch_uses_super_lio_tf_and_disables_wheel_fusion_by_default(self):
         launches = SCHEDULER / "tile_scheduler_cpp/launch"
         robot = ET.parse(launches / "real_robot.launch")
-        self.assertEqual(robot.find("./arg[@name='continuous_odom_tf']").get("default"), "true")
+        self.assertEqual(robot.find("./arg[@name='lio_wheel_fusion_localization']").get("default"), "false")
+        self.assertEqual(robot.find("./node[@name='map_to_odom_identity']").get("args"),
+                         "0 0 0 0 0 0 map odom")
+        self.assertEqual(robot.find("./node[@name='map_to_odom_identity']").get("unless"),
+                         "$(arg original_navigation)")
         relay = robot.find("./node[@name='navigation_odom']")
-        self.assertEqual(relay.get("if"), "$(eval arg('original_navigation') or not arg('continuous_odom_tf'))")
-        include = robot.find("./include[@file='$(find tile_scheduler_cpp)/launch/scheduler_cpp.launch']")
-        self.assertEqual(include.find("./arg[@name='continuous_odom_tf']").get("value"),
-                         "$(eval arg('continuous_odom_tf') and not arg('original_navigation'))")
-        scheduler = ET.parse(launches / "scheduler_cpp.launch")
-        self.assertEqual(scheduler.find("./param[@name='/transcar/continuous_odom_tf']").get("value"),
-                         "$(arg continuous_odom_tf)")
+        self.assertEqual(relay.get("args"), "/lio/odom /odom")
+        self.assertIsNone(relay.get("if"))
+
         lio = ET.parse(launches / "tile_3d_lio.launch")
-        self.assertEqual(lio.find("./param[@name='/lio/ros/publish_tf']").get("value"),
-                         "$(arg publish_tf)")
+        standard = lio.find("./group[@if='$(arg base_link_tf)']")
+        for name, value in (("ros/world_frame", "odom"), ("ros/base_frame", "base_link"),
+                            ("ros/legacy_tf", "false"), ("wheel/fuse_linear_velocity", "true"),
+                            ("wheel/fuse_angular_velocity", "false")):
+            self.assertEqual(standard.find(f"./param[@name='/lio/{name}']").get("value"), value)
+        self.assertEqual(standard.find("./param[@name='/lio/wheel/enabled']").get("value"),
+                         "$(eval arg('wheel_fusion_enabled') and arg('mode') == 'relocation')")
 
 
 if __name__ == "__main__":

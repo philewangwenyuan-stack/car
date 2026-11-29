@@ -52,6 +52,8 @@ private:
 
   ros::Publisher modbus_connected_pub_;
   ros::Publisher modbus_status_pub_;
+  ros::Publisher wheel_twist_pub_;
+  double lio_wheel_linear_variance_{0.04};
 
   VelocityTrace trace_;
   RobotStatus previous_trace_pose_;
@@ -122,7 +124,6 @@ private:
 
   mutable std::mutex status_mutex_;
   std::vector<uint16_t> latest_status_registers_;
-  ros::Time latest_status_stamp_;
   std::unique_ptr<ModbusTcpClient> modbus_client_;
   std::atomic<bool> worker_running_{false};
   std::atomic<bool> modbus_connected_{false};

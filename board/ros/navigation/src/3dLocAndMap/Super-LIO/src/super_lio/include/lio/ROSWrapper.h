@@ -178,7 +178,6 @@ private:
   geometry_msgs::PoseStamped msg2uav_;
   BASIC::V3 last_path_point_ = BASIC::V3(0, 0, -100);
   tf::TransformBroadcaster br_;
-  bool publish_tf_{true};
 
   BASIC::CloudPtr cloud_map_;
 

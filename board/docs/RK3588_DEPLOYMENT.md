@@ -45,9 +45,9 @@ y/z 沿用归档值，雷达内部 lidar/IMU 外参保留 Livox 配置。
 
 实车默认采用 `map → odom → base_link → base_laser_link`。
 
-- 调度用 PLC 的两路后轮轮速发布 `/odom` 和 `odom → base_link`。轮距取 `wheel_odometry_track_m`，默认 0.80 m。双轮反馈过期、缺失或报故障时暂停发布，并保留累计坐标。
-- Super-LIO 在 `/lio/odom` 发布地图中的车体位姿。调度使用相同时间戳的车轮里程计计算 `map → odom`，匹配不到该时刻时等待新数据。建图和重定位切换沿用同一车轮里程计实例。
-- 启动器从同一外参配置发布静态 `base_link → base_laser_link`。Super-LIO 的内部轮速融合默认关闭，时间参数为 `/use_sim_time=false`。
+- Super-LIO 用 MID360 点云和 IMU 的 ESKF 状态同步发布 `/lio/odom` 和动态 `odom → base_link`。导航用的 `/odom` 转发同一份消息。调度位姿和平台历史轨迹经 TF 转到 `map`。
+- 固定地图模式下，实车入口发布静态单位变换 `map → odom`，并按标定发布静态 `base_link → base_laser_link`。切图或重定位可以重置 Super-LIO 状态，`odom` 可能跳变。时间参数为 `/use_sim_time=false`。
+- PLC 轮速融合默认关闭。确认 D834/D836 两路有符号轮速、量程和故障位后，可用 `lio_wheel_fusion_localization:=true` 启用。Super-LIO 仅在重定位模式融合 `/chassis/wheel_twist` 的纵向速度。调度按两个后轮反馈的平均值发布该观测，方差由 `lio_wheel_linear_variance` 配置，默认 0.04 (m/s)²。
 
 平台的普通地图目标默认使用 `frameId: "map"`。已经保存的进出梯点位应核对其坐标系，再用于跨层联调。`odom` 表示本次启动的局部里程计坐标，适用于在该坐标系内取得的短程目标。
 
@@ -108,7 +108,7 @@ source scripts/env_real.sh
 
 该脚本使用独立 `127.0.0.1:11321` ROS master，接收真实雷达/IMU，并关闭调度 PLC 通信和
 外部 MQTT、电梯及文件服务。检查 LIO、LaserScan、静止 PCD 保存、模式切换与地图重载。
-该静态检查用 `continuous_odom_tf:=false` 保留无 PLC 的定位验证入口。
+该静态检查关闭 PLC 通信和轮速融合，验证 MID360 与 Super-LIO 的定位链路。
 测试地图和结果写入 `logs/deploy/stationary_*/`，不发送行驶目标、不覆盖业务地图。
 测试时不要同时运行另一套雷达驱动。该静止检查不等于 APP 联调、移动建图或实际导航验收。
 
@@ -121,7 +121,7 @@ rosrun tf tf_echo base_link base_laser_link
 rostopic echo -n 1 /odom
 ```
 
-实车验收应检查直行、倒车和左右转向的轮速符号，也应对照切图前后的局部位姿和地图校正，确认走行和跨层流程中的坐标连续性。
+实车验收应检查直行、倒车和转弯时的轮速符号，核对切图停车、重定位及恢复导航时的位姿。
 
 可选 `super_lio_loop` 在此板子缺少 GTSAM 4.2，使用轻量后端；APP 当前启动的
 `tile_3d_lio.launch` 建图/重定位主链未启用该回环后端。

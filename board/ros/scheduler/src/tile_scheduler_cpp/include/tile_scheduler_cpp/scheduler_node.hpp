@@ -2,7 +2,6 @@
 
 #include "tile_scheduler_cpp/lio_bridge.hpp"
 #include "tile_scheduler_cpp/chassis_controller.hpp"
-#include "tile_scheduler_cpp/wheel_odometry.hpp"
 #include "tile_scheduler_cpp/elevator_client.hpp"
 #include "tile_scheduler_cpp/file_management_client.hpp"
 #include "tile_scheduler_cpp/map_service.hpp"
@@ -332,7 +331,6 @@ private:
   TaskManager task_manager_;
   TaskExecutionLogger task_execution_logger_;
   ChassisController chassis_;
-  WheelOdometry wheel_odometry_;
   ElevatorClient elevator_;
   FileManagementClient file_management_;
   RadarController radar_;

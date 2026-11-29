@@ -2,7 +2,8 @@
   <arg name="offline" default="false"/>
   <arg name="override_config" default=""/>
   <arg name="simulation" default="false"/>
-  <arg name="continuous_odom_tf" default="false"/>
+  <arg name="lio_base_link_tf" default="false"/>
+  <arg name="lio_wheel_fusion_localization" default="false"/>
   <arg name="sim_elevator_physical" default="false"/>
   <arg name="plc_host" default="192.168.6.6"/>
   <arg name="plc_port" default="502"/>
@@ -32,7 +33,8 @@
   <arg name="mqtt_client_id" default="auto" />
   <arg name="persist_state_dir" default="$(find tile_scheduler_cpp)/../../temp/tile_scheduler_state" />
   <arg name="runtime_log_dir" default="$(find tile_scheduler_cpp)/../../temp/logs" />
-  <param name="/transcar/continuous_odom_tf" type="bool" value="$(arg continuous_odom_tf)"/>
+  <param name="/transcar/lio_base_link_tf" type="bool" value="$(arg lio_base_link_tf)"/>
+  <param name="/transcar/lio_wheel_fusion_localization" type="bool" value="$(arg lio_wheel_fusion_localization)"/>
 
   <node if="$(arg start_3d_lio)"
         pkg="tile_scheduler_cpp"
@@ -52,7 +54,7 @@
     <param name="mqtt_network_latency_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
     <param name="elevator_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
     <param name="simulation" value="$(arg simulation)"/>
-    <param name="continuous_odom_tf" value="$(arg continuous_odom_tf)" type="bool"/>
+    <param name="lio_wheel_fusion_localization" value="$(arg lio_wheel_fusion_localization)" type="bool"/>
     <param name="sim_elevator_physical" value="$(arg sim_elevator_physical)"/>
     <param name="simulation_plc_host" value="$(arg plc_host)"/>
     <param name="chassis_modbus_tcp_host" value="$(arg plc_host)"/>

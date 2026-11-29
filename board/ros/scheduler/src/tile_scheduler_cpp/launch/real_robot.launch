@@ -1,7 +1,7 @@
 <launch>
   <arg name="lio_mode" default="idle"/>
   <arg name="original_navigation" default="false"/>
-  <arg name="continuous_odom_tf" default="true"/>
+  <arg name="lio_wheel_fusion_localization" default="false"/>
   <arg name="navigation" default="true"/>
   <arg name="start_lidar" default="true"/>
   <arg name="offline" default="false"/>
@@ -31,6 +31,8 @@
   <param name="/transcar/simulation" value="false"/>
   <param name="/transcar/calibration_file" type="str"
          value="$(eval '' if arg('original_navigation') else arg('calibration_file'))"/>
+  <node unless="$(arg original_navigation)" pkg="tf2_ros" type="static_transform_publisher"
+        name="map_to_odom_identity" args="0 0 0 0 0 0 map odom"/>
   <node unless="$(arg original_navigation)" pkg="tf2_ros" type="static_transform_publisher" name="base_to_laser"
         args="$(arg base_to_laser_x) $(arg base_to_laser_y) $(arg base_to_laser_z) $(arg base_to_laser_yaw) $(arg base_to_laser_pitch) $(arg base_to_laser_roll) base_link base_laser_link"/>
 
@@ -49,12 +51,12 @@
     <param name="cmdline_str" type="string" value="100000000000000"/>
     <node pkg="livox_ros_driver2" type="livox_ros_driver2_node" name="livox_lidar_publisher2" output="screen" required="true"/>
   </group>
-  <node if="$(eval arg('original_navigation') or not arg('continuous_odom_tf'))"
-        pkg="topic_tools" type="relay" name="navigation_odom" args="/lio/odom /odom"/>
+  <node pkg="topic_tools" type="relay" name="navigation_odom" args="/lio/odom /odom"/>
   <include file="$(find tile_scheduler_cpp)/launch/scheduler_cpp.launch">
     <arg name="offline" value="$(arg offline)"/>
     <arg name="simulation" value="false"/>
-    <arg name="continuous_odom_tf" value="$(eval arg('continuous_odom_tf') and not arg('original_navigation'))"/>
+    <arg name="lio_base_link_tf" value="$(eval not arg('original_navigation'))"/>
+    <arg name="lio_wheel_fusion_localization" value="$(eval arg('lio_wheel_fusion_localization') and not arg('original_navigation') and not arg('offline'))"/>
     <arg name="plc_host" value="$(arg plc_host)"/>
     <arg name="plc_port" value="$(arg plc_port)"/>
     <arg name="automatic_speed_sign" value="$(arg automatic_speed_sign)"/>
@@ -76,9 +78,7 @@
     <include unless="$(arg original_navigation)" file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch">
       <arg name="controller_frequency" value="$(arg controller_frequency)"/>
     </include>
-    <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch">
-      <arg name="moved_path_odom_topic" value="$(eval '/lio/odom' if arg('continuous_odom_tf') else '/odom')"/>
-    </include>
+    <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch"/>
     <group if="$(arg original_navigation)">
       <group>
         <!-- rotate_recovery emits yaw rate, while the chassis expects steering angle. -->

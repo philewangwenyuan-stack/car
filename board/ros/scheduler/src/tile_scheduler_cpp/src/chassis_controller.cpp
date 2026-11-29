@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
+#include <geometry_msgs/TwistWithCovarianceStamped.h>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -117,6 +118,16 @@ ChassisController::ChassisController(ros::NodeHandle& nh) {
   modbus_status_pub_ = nh.advertise<std_msgs::Int16MultiArray>("/tile_chassis/status_registers", 1);
   bool simulation = false;
   nh.param<bool>("simulation", simulation, false);
+  if (!simulation && modbus_enabled_ && nh.param("lio_wheel_fusion_localization", false)) {
+    nh.param("lio_wheel_linear_variance", lio_wheel_linear_variance_, lio_wheel_linear_variance_);
+    if (std::isfinite(lio_wheel_linear_variance_) && lio_wheel_linear_variance_ > 0.0 &&
+        lio_wheel_linear_variance_ < 1e6) {
+      wheel_twist_pub_ = nh.advertise<geometry_msgs::TwistWithCovarianceStamped>(
+          "/chassis/wheel_twist", 5);
+    } else {
+      ROS_ERROR("Invalid lio_wheel_linear_variance; wheel observations are disabled");
+    }
+  }
   std::string simulation_host;
   nh.param<std::string>("simulation_plc_host", simulation_host, "127.0.0.1");
   in_addr simulator_address{};
@@ -323,7 +334,6 @@ ChassisTelemetry ChassisController::latestTelemetry() const {
     return telemetry;
   }
   telemetry.valid = true;
-  telemetry.stamp = latest_status_stamp_;
   telemetry.system_status = latest_status_registers_[static_cast<std::size_t>(system_status_offset_)];
   if (available(run_status_offset_)) {
     telemetry.run_status = latest_status_registers_[static_cast<std::size_t>(run_status_offset_)];
@@ -339,8 +349,7 @@ ChassisTelemetry ChassisController::latestTelemetry() const {
   telemetry.left_wheel_speed_mps =
       decodeSigned(latest_status_registers_[static_cast<std::size_t>(left_wheel_speed_status_offset_)]) /
       speed_register_scale_;
-  telemetry.right_wheel_speed_valid = available(right_wheel_speed_status_offset_);
-  if (telemetry.right_wheel_speed_valid) {
+  if (available(right_wheel_speed_status_offset_)) {
     telemetry.right_wheel_speed_mps =
         decodeSigned(latest_status_registers_[static_cast<std::size_t>(right_wheel_speed_status_offset_)]) /
         speed_register_scale_;
@@ -627,6 +636,7 @@ void ChassisController::workerLoop() {
       }
       const std::vector<uint16_t> status = modbus_client_->readHoldingRegisters(
           static_cast<uint16_t>(status_start_address_), static_cast<uint16_t>(status_register_count_));
+      const auto feedback_stamp = ros::Time::now();
       const auto statusValue = [&](int offset) -> uint16_t {
         return offset >= 0 && static_cast<std::size_t>(offset) < status.size()
                    ? status[static_cast<std::size_t>(offset)]
@@ -635,6 +645,22 @@ void ChassisController::workerLoop() {
       const auto statusAvailable = [&](int offset) {
         return offset >= 0 && static_cast<std::size_t>(offset) < status.size();
       };
+      // D848-D852 contain the emergency, steering and drive-wheel fault flags.
+      if (wheel_twist_pub_ && !feedback_stamp.isZero() && statusAvailable(22) &&
+          statusAvailable(left_wheel_speed_status_offset_) &&
+          statusAvailable(right_wheel_speed_status_offset_) &&
+          left_wheel_speed_status_offset_ != right_wheel_speed_status_offset_ &&
+          std::all_of(status.begin() + 18, status.begin() + 23,
+                      [](uint16_t flag) { return flag == 0; })) {
+        const double left = decodeSigned(statusValue(left_wheel_speed_status_offset_)) / speed_register_scale_;
+        const double right = decodeSigned(statusValue(right_wheel_speed_status_offset_)) / speed_register_scale_;
+        geometry_msgs::TwistWithCovarianceStamped observation;
+        observation.header.stamp = feedback_stamp;
+        observation.header.frame_id = "base_link";
+        observation.twist.twist.linear.x = (left + right) * 0.5;
+        observation.twist.covariance[0] = lio_wheel_linear_variance_;
+        wheel_twist_pub_.publish(observation);
+      }
       const auto wheelSpeed = [&](int offset) -> std::string {
         if (!statusAvailable(offset)) return "";
         return std::to_string(decodeSigned(statusValue(offset)) / speed_register_scale_);
@@ -679,7 +705,6 @@ void ChassisController::workerLoop() {
       {
         std::lock_guard<std::mutex> lock(status_mutex_);
         latest_status_registers_ = status;
-        latest_status_stamp_ = ros::Time::now();
       }
       std_msgs::Int16MultiArray status_msg;
       status_msg.data.reserve(status.size());

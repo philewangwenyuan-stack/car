@@ -167,8 +167,6 @@ struct LocalMapInfo {
 
 struct ChassisTelemetry {
   bool valid{false};
-  ros::Time stamp;
-  bool right_wheel_speed_valid{false};
   bool battery_valid{false};
   double battery_level{0.0};
   double left_wheel_speed_mps{0.0};
