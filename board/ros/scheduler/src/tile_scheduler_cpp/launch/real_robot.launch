@@ -1,0 +1,89 @@
+<launch>
+  <arg name="lio_mode" default="idle"/>
+  <arg name="original_navigation" default="false"/>
+  <arg name="navigation" default="true"/>
+  <arg name="start_lidar" default="true"/>
+  <arg name="offline" default="false"/>
+  <arg name="plc_host" default="192.168.6.6"/>
+  <arg name="plc_port" default="502"/>
+  <arg name="calibration_file" default="$(find tile_scheduler_cpp)/config/rk3588_lio.yaml"/>
+  <arg name="lidar_config" default="$(find livox_ros_driver2)/config/MID360s_config.json"/>
+  <arg name="state_dir" default="$(find tile_scheduler_cpp)/../../temp/real/state"/>
+  <arg name="log_dir" default="$(find tile_scheduler_cpp)/../../temp/real/logs"/>
+  <arg name="map_dir" default="$(find tile_scheduler_cpp)/../../temp/real/maps"/>
+  <arg name="map_name" default="map"/>
+  <arg name="override_config" default=""/>
+  <!-- Field trials: D804=-10 moved this chassis backward under automatic control. -->
+  <arg name="automatic_speed_sign" default="1"/>
+  <!-- Field trial: positive TEB steering written as negative D806 turned the chassis right. -->
+  <arg name="automatic_steering_sign" default="1"/>
+  <arg name="motion_register_words" default="1"/>
+  <arg name="controller_frequency" default="5.0"/>
+  <arg name="base_to_laser_x" default="1.20"/>
+  <arg name="base_to_laser_y" default="0.0"/>
+  <arg name="base_to_laser_z" default="0.0"/>
+  <arg name="base_to_laser_roll" default="0.0"/>
+  <arg name="base_to_laser_pitch" default="0.0"/>
+  <arg name="base_to_laser_yaw" default="0.0"/>
+
+  <param name="/use_sim_time" value="false"/>
+  <param name="/transcar/simulation" value="false"/>
+  <param name="/transcar/calibration_file" type="str"
+         value="$(eval '' if arg('original_navigation') else arg('calibration_file'))"/>
+  <node unless="$(arg original_navigation)" pkg="tf2_ros" type="static_transform_publisher" name="base_to_laser"
+        args="$(arg base_to_laser_x) $(arg base_to_laser_y) $(arg base_to_laser_z) $(arg base_to_laser_yaw) $(arg base_to_laser_pitch) $(arg base_to_laser_roll) base_link base_laser_link"/>
+
+  <!-- Original LIO owns odom -> base_laser_link. Attach base_link as its child. -->
+  <node if="$(arg original_navigation)" pkg="tf2_ros" type="static_transform_publisher"
+        name="laser_to_base" args="0 0 0 0 0 0 base_laser_link base_link"/>
+
+  <group if="$(arg start_lidar)">
+    <param name="xfer_format" value="1"/>
+    <param name="multi_topic" value="0"/>
+    <param name="data_src" value="0"/>
+    <param name="publish_freq" type="double" value="10.0"/>
+    <param name="output_data_type" value="0"/>
+    <param name="user_config_path" value="$(arg lidar_config)"/>
+    <param name="frame_id" value="base_laser_link"/>
+    <param name="cmdline_str" type="string" value="100000000000000"/>
+    <node pkg="livox_ros_driver2" type="livox_ros_driver2_node" name="livox_lidar_publisher2" output="screen" required="true"/>
+  </group>
+  <node pkg="topic_tools" type="relay" name="navigation_odom" args="/lio/odom /odom"/>
+  <include file="$(find tile_scheduler_cpp)/launch/scheduler_cpp.launch">
+    <arg name="offline" value="$(arg offline)"/>
+    <arg name="simulation" value="false"/>
+    <arg name="plc_host" value="$(arg plc_host)"/>
+    <arg name="plc_port" value="$(arg plc_port)"/>
+    <arg name="automatic_speed_sign" value="$(arg automatic_speed_sign)"/>
+    <arg name="automatic_steering_sign" value="$(arg automatic_steering_sign)"/>
+    <arg name="motion_register_words" value="$(arg motion_register_words)"/>
+    <arg name="override_config" value="$(arg override_config)"/>
+    <arg name="lio_mode" value="$(arg lio_mode)"/>
+    <arg name="lio_map_dir" value="$(arg map_dir)"/>
+    <arg name="lio_map_relative_dir" value="$(arg map_dir)"/>
+    <arg name="lio_map_name" value="loc_$(arg map_name).pcd"/>
+    <arg name="lio_map_base_name" value="$(arg map_name)"/>
+    <arg name="persist_state_dir" value="$(arg state_dir)"/>
+    <arg name="runtime_log_dir" value="$(arg log_dir)"/>
+    <arg name="file_management_allowed_root" value="$(arg state_dir)"/>
+    <arg name="file_management_enabled" value="$(eval not arg('offline'))"/>
+  </include>
+  <group if="$(arg navigation)">
+    <remap from="/speed" to="/max_speed"/>
+    <include unless="$(arg original_navigation)" file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch">
+      <arg name="controller_frequency" value="$(arg controller_frequency)"/>
+    </include>
+    <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch"/>
+    <group if="$(arg original_navigation)">
+      <group>
+        <!-- rotate_recovery emits yaw rate, while the chassis expects steering angle. -->
+        <remap from="/cmd_vel" to="/original_navigation/recovery_cmd_vel"/>
+        <include file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch"/>
+      </group>
+      <remap from="/cmd_control" to="/cmd_vel"/>
+      <include file="$(find local_planner)/launch/local_planner.launch">
+        <arg name="external_chassis" value="true"/>
+      </include>
+    </group>
+  </group>
+</launch>

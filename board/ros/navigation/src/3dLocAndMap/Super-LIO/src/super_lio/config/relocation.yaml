@@ -1,0 +1,112 @@
+lio:
+  # Navigation LaserScan height interval in the lidar frame (m).
+  scan_min_z: -0.20
+  scan_max_z: 1.00
+  # MID-360 tag bits 2..3: reject medium/poor tiny-particle confidence for /scan only.
+  scan:
+    filter_livox_dust: true
+
+  # Map settings
+  map:
+    save_map: true
+    if_filter: true
+    save_map_dir: "map"
+    map_name: "map.pcd"
+    ds_size: 0.15          # 保存地图用的降采样体素边长（m）
+    save_interval: 500     # 分段/定期保存间隔（推测按帧计数）
+
+  # ROS Topic input
+  ros:
+    lidar_topic: "/livox/lidar"
+    imu_topic: "/livox/imu"
+    odom_topic: "/lio/odom"
+    path_topic: "/lio/path"
+    visual_cloud_topic: "/lio/map_cloud"
+    visual_planner_cloud_topic: "/scan"
+    init_pose_topic: "/initialpose"
+    map_topic: "/lio/global_map"
+    # Transport vehicle TF; standard_tf opts into odom -> base_link.
+    world_frame: "map"
+    base_frame: "base_laser_link"
+    legacy_tf: true
+    
+
+  # Sensor Configuration
+  sensor:
+    lidar_type: 1
+    blind: 0.3
+    maxrange: 100.0
+    filter_rate: 3.0       # 点抽稀率（推测每 3 个点保留 1 个），减少计算量
+    enable_downsample: true   # 是否对输入点云做体素降采样
+    voxel_fliter_size: 0.3    # 输入点云降采样体素边长（m）
+    gravity_norm: 9.7946
+    imu_type: 1
+    imu_na: 0.1
+    imu_ng: 0.1
+    imu_nba: 0.0001
+    imu_nbg: 0.0001
+
+  # Extrinsic Parameters
+  extrinsic:
+    # Same measured T_B_L as the launch static TF; metres and radians.
+    base_to_laser_x: 0.0
+    base_to_laser_y: 0.0
+    base_to_laser_z: 0.0
+    base_to_laser_roll: 0.0
+    base_to_laser_pitch: 0.0
+    base_to_laser_yaw: 0.0
+    lidar_imu: [-0.011, -0.02329, 0.04412,      # lidar in imu
+                1.0, 0.0, 0.0, 
+                0.0, 1.0, 0.0, 
+                0.0, 0.0, 1.0]
+    odom_robo: [0.0, 0, 0.13, 0.0, 0.0, 0.0]
+
+
+  # Vox hash Map
+  hash_map:
+    hash_capacity: 100000000
+    vox_resolution: 0.5
+    insert_resolution: 0.5
+
+  # # Occupy Map
+  # occupy_map:
+  #   occ_resolution: 0.1
+  #   occ_size_x: 60.0
+  #   occ_size_y: 60.0
+  #   occ_size_z: 20.0
+  #   occ_update_range: 20.0
+  #   enable_virtual_wall: true
+  #   slide_update: true
+
+  # Kalman Filter Parameters
+  kf:
+    kf_type: 0
+    kf_max_iterations: 6   # 每帧最多迭代次数
+    kf_align_gravity: true   # 初始化时用 IMU 静止数据对齐重力方向（启动时车要静止）
+    kf_quit_eps: 0.001    # 迭代收敛阈值，状态增量小于它就提前退出
+
+  # Submaps
+  submap:
+    submap_resolution: 0.5
+    submap_capacity: 1000000
+
+  # output
+  output:
+    robot:  false
+    plan_env_world: false
+    plan_env_body:  false
+    ml_map:  false
+    planner: false
+    map:    false
+    dense:  false
+    pub_step: 1
+
+
+  relocation:
+    update_map: false
+    # Standard mode: base_link XYZ in map coordinates; angles here are degrees.
+    # /initialpose uses the same base reference, quaternion orientation, and its supplied z.
+    init_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] # px, py, pz, roll, pitch, yaw
+    # example: [0.0, 0.0, 1.0, 0.0, 0.0, 90.0]
+    # It is recommended to set only the yaw angle.
+    # Roll and pitch should be left unset, as they are automatically estimated to maintain level alignment.

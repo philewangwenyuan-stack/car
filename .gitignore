@@ -1,0 +1,16 @@
+/.tools/
+/logs/
+/runtime/
+/artifacts/
+/backups/
+/maps/
+/.aws/
+/wwy_grindingrobot/
+
+__MACOSX/
+.DS_Store
+._*
+~$*
+__pycache__/
+*.py[cod]
+.pytest_cache/

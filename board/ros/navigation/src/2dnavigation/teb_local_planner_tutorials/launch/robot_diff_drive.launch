@@ -1,0 +1,48 @@
+<!-- 
+  Simulate a differential drive robot with the teb_local_planner and costmap conversion enabled in stage:
+  - stage
+  - map_server
+  - move_base
+  - costmap_converter
+  - static map
+  - amcl
+  - rviz view
+ -->
+<launch>
+
+        <!--  ************** Global Parameters ***************  -->
+        <param name="/use_sim_time" value="false"/>
+
+        <!--  ************** Navigation ***************  -->
+	<node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+
+		<param name="controller_frequency" value="5.0" />
+  	  	<rosparam file="$(find teb_local_planner_tutorials)/cfg/diff_drive/costmap_common_params.yaml" command="load" ns="global_costmap" />
+  	 	<rosparam file="$(find teb_local_planner_tutorials)/cfg/diff_drive/costmap_common_params.yaml" command="load" ns="local_costmap" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/diff_drive/local_costmap_params.yaml" command="load" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/diff_drive/global_costmap_params.yaml" command="load" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/diff_drive/teb_local_planner_params.yaml" command="load" />
+
+		<param name="base_global_planner" value="global_planner/GlobalPlanner" />
+		<param name="planner_frequency" value="1.0" />
+		<param name="planner_patience" value="5.0" />
+
+		<!-- <param name="base_global_planner" value="hybrid_astar_planner/HybridAStarPlanner" />
+		<param name="planner_frequency" value="1.0" />
+		<param name="planner_patience" value="10.0" /> -->
+		<!-- <param name="base_global_planner" value="carrot_planner/CarrotPlanner" />
+		<param name="planner_frequency" value="1" /> -->
+
+		<!-- <param name="base_local_planner" value="teb_local_planner/TebLocalPlannerROS" />
+		<param name="controller_frequency" value="5.0" />
+		<param name="controller_patience" value="10.0" /> -->
+
+	</node>
+
+
+	<!--  **************** Visualisation ****************  -->
+	<node name="rviz" pkg="rviz" type="rviz" args="-d $(find teb_local_planner_tutorials)/cfg/rviz_navigation.rviz"/>
+	<!-- <node pkg="tf2_ros" type="static_transform_publisher" name="map2odom" 
+			args="0 0 0 0 0 0 1 map odom"/> -->
+
+</launch>

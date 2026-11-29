@@ -1,0 +1,79 @@
+# ========================
+# Android / Gradle 构建产物
+# ========================
+# 所有模块的 build 目录（通配，无需逐个添加）
+**/build/
+.gradle/
+.gradle-tmp/
+
+# ========================
+# IDE 配置文件
+# ========================
+*.iml
+.idea/
+.kotlin/
+
+# ========================
+# 本地配置（包含本机路径、密钥等敏感信息）
+# ========================
+local.properties
+
+# ========================
+# Native 构建
+# ========================
+.externalNativeBuild/
+.cxx/
+
+# ========================
+# 操作系统生成文件
+# ========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ========================
+# 项目特定排除
+# ========================
+/captures/
+/design/
+/context/
+/blog_post.md
+
+# ========================
+# Gemini / AI 工具缓存
+# ========================
+.agents/
+.gemini/
+
+# ========================
+# Gradle 缓存
+# ========================
+.gradle-project-cache/
+/.codex/
+/docs/map-create-handoff.md
+/docs/CODEX_HANDOFF.md
+/core/data/src/test/java/com/sinelynx/bricktransporter/core/data/state/AuthenticatedUserStateTest.kt
+/feature/setting/src/test/java/com/sinelynx/bricktransporter/feature/setting/data/DeviceConfigurationPublisherTest.kt
+/core/mqtt/src/test/
+/docs/start_grinding_flow_analysis.md
+/docs/map_flow_analysis.md
+/docs/new_create_map_flow_analysis.md
+/docs/file_data_processing_architecture.md
+/docs/project-bundle-download-optimization-plan.md
+/docs/mqtt-debug-mode-plan.md
+/docs/mqtt-debug-mode-removal-guide.md
+/feature/map/src/test/java/com/sinelynx/bricktransporter/feature/map/create/step1/CreateMapJoystickControlTest.kt
+/feature/map/src/test/java/com/sinelynx/bricktransporter/feature/map/create/step1/CreateMapJoystickControlTest.kt
+/feature/monitor/src/test/java/com/sinelynx/bricktransporter/feature/monitor/viewmodel/MonitorJoystickControlTest.kt
+/docs/Step1实时地图小车位置计算与映射说明.md
+/.gradle-codex/
+/.gradle-validation-2/
+/task-focused-verification.log
+/task-verification.log
+
+# Local toolchain, export output and verification logs
+/.tools/
+/artifacts/
+/logs/
+__pycache__/
+*.py[cod]

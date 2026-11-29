@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -eo pipefail
+transcar_root="$(cd "$(dirname "$0")/.." && pwd)"
+transcar_nav_profile=current
+transcar_launch_args=()
+for transcar_arg in "$@"; do
+  case "$transcar_arg" in
+    navigation_profile:=*) transcar_nav_profile="${transcar_arg#navigation_profile:=}" ;;
+    *) transcar_launch_args+=("$transcar_arg") ;;
+  esac
+done
+source "$transcar_root/scripts/env_real.sh"
+if [[ "$transcar_nav_profile" == original ]]; then
+  cd "$transcar_root"
+  # APP map IDs and project assets are shared across the two navigation modes.
+  mkdir -p ros/scheduler/temp/real/state ros/scheduler/temp/real_original/{logs,maps}
+  exec roslaunch --no-summary tile_scheduler_cpp real_robot.launch \
+    state_dir:="$transcar_root/ros/scheduler/temp/real/state" \
+    log_dir:="$transcar_root/ros/scheduler/temp/real_original/logs" \
+    map_dir:="$transcar_root/ros/scheduler/temp/real_original/maps" \
+    "${transcar_launch_args[@]}" original_navigation:=true
+fi
+set -- "${transcar_launch_args[@]}"
+mkdir -p "$transcar_root/ros/scheduler/temp/real/"{state,logs,maps}
+# Take static TF from the same calibration YAML used on every LIO mode switch.
+transcar_calibration="$transcar_root/ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml"
+for transcar_arg in "$@"; do
+  case "$transcar_arg" in calibration_file:=*) transcar_calibration="${transcar_arg#calibration_file:=}";; esac
+done
+mapfile -t transcar_tf_args < <(/usr/bin/python3 - "$transcar_calibration" <<'PY'
+import math, sys, yaml
+config = yaml.safe_load(open(sys.argv[1]))
+mount = config['lio']['extrinsic']
+for axis in ('x', 'y', 'z', 'roll', 'pitch', 'yaw'):
+    key = 'base_to_laser_' + axis
+    value = float(mount[key])
+    if not math.isfinite(value):
+        raise ValueError('Invalid calibration: ' + key)
+    print(key + ':=' + str(value))
+PY
+)
+[[ ${#transcar_tf_args[@]} == 6 ]] || { echo 'Invalid calibration YAML' >&2; exit 2; }
+cd "$transcar_root"
+exec roslaunch --no-summary tile_scheduler_cpp real_robot.launch "${transcar_tf_args[@]}" "$@"

@@ -1,0 +1,26 @@
+cmu:
+  localPlanner:
+    sensorOffsetX: 0.0
+    sensorOffsetY: 0.0
+    vehicleLength: 3.3
+    vehicleWidth: 1.2
+move_base:
+  TebLocalPlannerROS:
+    cmd_angle_instead_rotvel: true
+    footprint_model:
+      type: polygon
+      vertices: &id001
+      - - 1.65
+        - -0.6
+      - - -0.45
+        - -0.6
+      - - -0.45
+        - 0.6
+      - - 1.65
+        - 0.6
+    min_turning_radius: 1.2154575207805691
+    wheelbase: 1.2
+  global_costmap:
+    footprint: *id001
+  local_costmap:
+    footprint: *id001

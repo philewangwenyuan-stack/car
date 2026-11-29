@@ -1,0 +1,25 @@
+<resources>
+    <string name="task_start_date">开始时间</string>
+    <string name="task_end_date">结束时间</string>
+    <string name="task_new">新建任务</string>
+    <string name="task_batch_delete">批量删除</string>
+    <string name="task_deleting">删除中…</string>
+    <string name="task_id">任务ID</string>
+    <string name="task_devices">执行设备</string>
+    <string name="task_time">起始时间</string>
+    <string name="task_status">状态</string>
+    <string name="task_actions">操作</string>
+    <string name="task_empty">暂无相关任务历史</string>
+    <string name="task_select_all">全选当前筛选结果</string>
+    <string name="task_select">选择任务 %1$s</string>
+    <string name="task_delete_title">确定删除任务？</string>
+    <string name="task_delete_warning">确定要删除选中的 %1$d 项任务吗？此操作不可逆</string>
+    <string name="task_confirm_delete">确认删除</string>
+    <string name="task_retry">重试删除</string>
+    <string name="task_cancel">取消</string>
+    <string name="task_reissue_action">重新下发任务 %1$s</string>
+    <string name="task_reissue_title">确认重新下发任务？</string>
+    <string name="task_reissue_warning">任务 %1$s 将重新下发至 %2$d 台设备，请确认设备现场安全。</string>
+    <string name="task_confirm_reissue">确认下发</string>
+    <string name="task_reissuing">下发中…</string>
+</resources>

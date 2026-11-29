@@ -1,0 +1,112 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.6">
+  <model name="hnlbzf">
+    <static>true</static>
+    <link name="structure">
+      <visual name="beam_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/beam.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>.62 .62 .60 1</ambient>
+          <diffuse>.62 .62 .60 1</diffuse>
+        </material>
+      </visual>
+      <collision name="beam_collision">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/beam.stl</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>1</mu>
+              <mu2>1</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <visual name="column_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/column.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>.57 .58 .59 1</ambient>
+          <diffuse>.57 .58 .59 1</diffuse>
+        </material>
+      </visual>
+      <collision name="column_collision">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/column.stl</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>1</mu>
+              <mu2>1</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <visual name="wall_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/wall.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>.70 .70 .68 1</ambient>
+          <diffuse>.70 .70 .68 1</diffuse>
+        </material>
+      </visual>
+      <collision name="wall_collision">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/wall.stl</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>1</mu>
+              <mu2>1</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <visual name="slab_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/slab.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>.80 .80 .78 1</ambient>
+          <diffuse>.80 .80 .78 1</diffuse>
+        </material>
+      </visual>
+      <collision name="slab_collision">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf/meshes/slab.stl</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>1</mu>
+              <mu2>1</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+    </link>
+  </model>
+</sdf>

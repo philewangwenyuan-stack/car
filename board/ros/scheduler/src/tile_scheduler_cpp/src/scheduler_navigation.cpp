@@ -1,0 +1,642 @@
+#include "tile_scheduler_cpp/scheduler_node.hpp"
+#include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
+
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <fcntl.h>
+#include <fstream>
+#include <limits>
+#include <set>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <tf2/utils.h>
+#include <std_srvs/Trigger.h>
+
+namespace tile_scheduler_cpp {
+
+using namespace scheduler_node_helpers;
+
+void SchedulerNode::publishNavigationStop(int8_t value,
+                                          const std::string& reason) {
+  std_msgs::Int8 message;
+  message.data = value;
+  navigation_stop_pub_.publish(message);
+  ROS_INFO_STREAM("Navigation stop command published: topic="
+                  << navigation_stop_topic_ << " value=" << static_cast<int>(value)
+                  << " reason=" << reason);
+}
+
+void SchedulerNode::publishNavigationControlMode(
+    int8_t value, const std::string& reason) {
+  navigation_control_mode_.store(static_cast<int>(value));
+  chassis_.setControlMode(static_cast<int>(value));
+  std_msgs::Int8 message;
+  message.data = value;
+  navigation_control_mode_pub_.publish(message);
+  ROS_INFO_STREAM("Navigation control mode published: topic="
+                  << navigation_control_mode_topic_
+                  << " value=" << static_cast<int>(value)
+                  << " mode=" << (value == 0 ? "automatic" : "manual")
+                  << " reason=" << reason);
+}
+
+bool SchedulerNode::publishNavigationMap(const std::string& project_id,
+                                         const std::string& map_id,
+                                         std::string& error) {
+  std::lock_guard<std::mutex> publish_lock(navigation_map_mutex_);
+  if (project_id.empty() || map_id.empty()) {
+    error = project_id.empty() ? "projectId is empty" : "mapId is empty";
+    return false;
+  }
+
+  if (map_id == "LIVE_MAP") {
+    nav_msgs::OccupancyGrid live_map;
+    if (!lio_bridge_.latestMap(live_map)) {
+      error = "live map is not available";
+      return false;
+    }
+    map_service_.setRawMap(live_map);
+    if (!map_service_.loadMap(project_id, "")) {
+      error = "failed to select live map";
+      return false;
+    }
+  } else if (map_service_.activeProjectId() != project_id ||
+             map_service_.activeMapId() != map_id) {
+    if (!map_service_.loadMap(project_id, map_id)) {
+      error = "saved map is not available";
+      return false;
+    }
+  }
+
+  nav_msgs::OccupancyGrid navigation_map;
+  if (!map_service_.composeMap(navigation_map)) {
+    error = "source occupancy grid is not available";
+    return false;
+  }
+  const std::size_t expected_cells =
+      static_cast<std::size_t>(navigation_map.info.width) *
+      static_cast<std::size_t>(navigation_map.info.height);
+  if (navigation_map.info.resolution <= 0.0 ||
+      navigation_map.info.width == 0U ||
+      navigation_map.info.height == 0U ||
+      navigation_map.data.size() != expected_cells) {
+    error = "source occupancy grid metadata is invalid";
+    return false;
+  }
+
+  RoadNetwork road_network;
+  if (!road_networks_.get(project_id, map_id, road_network) ||
+      road_network.points.size() < 3U) {
+    error = "road network is not configured for the task map";
+    return false;
+  }
+  const std::vector<Region> obstacles =
+      map_service_.obstacleRegions(project_id, map_id);
+  const std::vector<Region> erases =
+      map_service_.eraseRegions(project_id, map_id);
+  const std::vector<Region> crops =
+      map_service_.cropRegions(project_id, map_id);
+  const double resolution = navigation_map.info.resolution;
+  const double origin_x = navigation_map.info.origin.position.x;
+  const double origin_y = navigation_map.info.origin.position.y;
+  std::size_t road_cells = 0U;
+  std::size_t blocked_cells = 0U;
+  std::size_t road_cleared_cells = 0U;
+  std::size_t erased_cells = 0U;
+
+  for (uint32_t row = 0; row < navigation_map.info.height; ++row) {
+    const double world_y = origin_y + (static_cast<double>(row) + 0.5) * resolution;
+    for (uint32_t column = 0; column < navigation_map.info.width; ++column) {
+      const double world_x =
+          origin_x + (static_cast<double>(column) + 0.5) * resolution;
+      const std::size_t index =
+          static_cast<std::size_t>(row) * navigation_map.info.width + column;
+      bool allowed = pointInPolygon(world_x, world_y, road_network.points);
+      if (allowed) {
+        ++road_cells;
+        bool has_enabled_crop = false;
+        bool inside_crop = false;
+        for (const Region& crop : crops) {
+          if (!crop.enabled || crop.polygon.size() < 3U) continue;
+          has_enabled_crop = true;
+          if (pointInPolygon(world_x, world_y, crop.polygon)) {
+            inside_crop = true;
+            break;
+          }
+        }
+        if (has_enabled_crop && !inside_crop) allowed = false;
+      }
+      if (allowed) {
+        bool inside_erase = false;
+        for (const Region& erase : erases) {
+          if (erase.enabled && erase.polygon.size() >= 3U &&
+              pointInPolygon(world_x, world_y, erase.polygon)) {
+            inside_erase = true;
+            break;
+          }
+        }
+        for (const Region& obstacle : obstacles) {
+          if (obstacle.enabled && obstacle.polygon.size() >= 3U &&
+              pointInPolygon(world_x, world_y, obstacle.polygon)) {
+            allowed = false;
+            break;
+          }
+        }
+        if (allowed && navigation_map_clear_road_interior_ &&
+            navigation_map.data[index] != 0) {
+          navigation_map.data[index] = 0;
+          ++road_cleared_cells;
+        }
+        if (allowed && inside_erase) {
+          if (navigation_map.data[index] != 0) {
+            navigation_map.data[index] = 0;
+            ++erased_cells;
+          }
+        }
+      }
+      if (!allowed) {
+        navigation_map.data[index] = 100;
+        ++blocked_cells;
+      }
+    }
+  }
+
+  if (road_cells == 0U) {
+    error = "road network does not overlap the source occupancy grid";
+    return false;
+  }
+
+  if (!latest_path_.points.empty() &&
+      latest_path_.project_id == project_id &&
+      latest_path_.map_id == map_id) {
+    const auto& target = latest_path_.points.back().pose.position;
+    const int target_x = static_cast<int>(
+        std::floor((target.x - origin_x) / resolution));
+    const int target_y = static_cast<int>(
+        std::floor((target.y - origin_y) / resolution));
+    if (target_x < 0 || target_y < 0 ||
+        target_x >= static_cast<int>(navigation_map.info.width) ||
+        target_y >= static_cast<int>(navigation_map.info.height)) {
+      error = "navigation target is outside the source occupancy grid";
+      return false;
+    }
+    const int8_t target_occupancy = navigation_map.data[
+        static_cast<std::size_t>(target_y) * navigation_map.info.width +
+        static_cast<std::size_t>(target_x)];
+    if (target_occupancy < 0 || target_occupancy >= 50) {
+      error = "navigation target is outside the road network or inside an obstacle";
+      return false;
+    }
+  }
+
+  navigation_map.header.frame_id = "map";
+  navigation_map.header.stamp = ros::Time::now();
+  navigation_map_pub_.publish(navigation_map);
+  last_navigation_map_publish_time_ = navigation_map.header.stamp;
+  error = "ok";
+  ROS_INFO_STREAM("Navigation constraint map published: topic="
+                  << navigation_map_topic_
+                  << " project_id=" << project_id
+                  << " map_id=" << map_id
+                  << " size=" << navigation_map.info.width << "x"
+                  << navigation_map.info.height
+                  << " road_vertices=" << road_network.points.size()
+                  << " road_interior_mode="
+                  << (navigation_map_clear_road_interior_ ? "clear_to_free"
+                                                         : "preserve_source_grid")
+                  << " obstacle_regions=" << obstacles.size()
+                  << " erase_regions=" << erases.size()
+                  << " crop_regions=" << crops.size()
+                  << " road_cleared_cells=" << road_cleared_cells
+                  << " erased_cells=" << erased_cells
+                  << " blocked_cells=" << blocked_cells);
+  return true;
+}
+
+bool SchedulerNode::setControlMode(int mode, const std::string& reason) {
+  if (mode != 0 && mode != 1) {
+    ROS_WARN_STREAM("Control mode rejected: value=" << mode
+                    << " expected=0(automatic)|1(manual)");
+    return false;
+  }
+
+  if (mode == 1) {
+    if (task_manager_.state() == SchedulerState::Running) {
+      return pauseTask(reason.empty() ? "manual_mode_selected" : reason);
+    }
+    publishNavigationStop(3, reason.empty() ? "manual_mode_selected" : reason);
+    chassis_.stopMotion();
+    chassis_.setTaskEnabled(false);
+  }
+  publishNavigationControlMode(static_cast<int8_t>(mode),
+                               reason.empty() ? "control_mode_changed" : reason);
+  return true;
+}
+
+int SchedulerNode::controlMode() const {
+  return navigation_control_mode_.load();
+}
+
+bool SchedulerNode::applyManualDrive(double remote_x,
+                                     double remote_y,
+                                     double speed_ratio,
+                                     double max_speed_mps) {
+  if (emergency_stop_active_.load()) {
+    chassis_.stopMotion();
+    ROS_WARN_STREAM("Manual drive rejected: emergency_stop_active=true"
+                    << " remote_x=" << remote_x
+                    << " remote_y=" << remote_y
+                    << " speed_ratio=" << speed_ratio
+                    << " max_speed_mps=" << max_speed_mps);
+    return false;
+  }
+  if (controlMode() != 1) {
+    chassis_.stopMotion();
+    ROS_WARN_STREAM("Manual drive rejected: control_mode=automatic"
+                    << " remote_x=" << remote_x
+                    << " remote_y=" << remote_y
+                    << " speed_ratio=" << speed_ratio
+                    << " max_speed_mps=" << max_speed_mps);
+    return false;
+  }
+  ROS_INFO_STREAM("Manual drive: remote_x=" << remote_x
+                  << " remote_y=" << remote_y
+                  << " speed_ratio=" << speed_ratio
+                  << " max_speed_mps=" << max_speed_mps);
+  publishNavigationStop(0, "manual_drive");
+  chassis_.setTaskEnabled(false);
+  chassis_.publishManualDrive(remote_x, remote_y, speed_ratio, max_speed_mps);
+  return true;
+}
+
+void SchedulerNode::triggerEmergencyStop() {
+  emergency_stop_active_.store(true);
+  chassis_.triggerEmergencyStopCommand();
+  stopTask("emergency_stop");
+  ROS_ERROR_STREAM("Emergency stop activated: navigation_topic=" << navigation_stop_topic_
+                   << " chassis_motion=stopped");
+}
+
+bool SchedulerNode::emergencyStopActive() const {
+  return emergency_stop_active_.load();
+}
+
+bool SchedulerNode::setNavigationMaxSpeed(double speed_mps) {
+  std::lock_guard<std::mutex> lock(navigation_control_mutex_);
+  if (!std::isfinite(speed_mps) || speed_mps <= 0.0 || speed_mps > navigation_max_speed_limit_mps_) {
+    return false;
+  }
+  navigation_base_speed_mps_ = speed_mps;
+  const double effective_speed = slowdown_limit_active_
+      ? std::min(navigation_base_speed_mps_, slowdown_limit_mps_)
+      : navigation_base_speed_mps_;
+  publishNavigationSpeedLocked(
+      effective_speed,
+      slowdown_limit_active_ ? "base_speed_updated_with_slowdown_limit"
+                             : "base_speed_updated");
+  return true;
+}
+
+void SchedulerNode::publishNavigationSpeedLocked(
+    double speed_mps,
+    const std::string& reason) {
+  navigation_max_speed_mps_ = speed_mps;
+  std_msgs::Float32 msg;
+  msg.data = static_cast<float>(speed_mps);
+  navigation_max_speed_pub_.publish(msg);
+  ROS_INFO_STREAM("Navigation max speed updated: topic=" << navigation_max_speed_topic_
+                  << " speed_mps=" << speed_mps
+                  << " base_speed_mps=" << navigation_base_speed_mps_
+                  << " reason=" << reason);
+}
+
+double SchedulerNode::navigationMaxSpeed() const {
+  std::lock_guard<std::mutex> lock(navigation_control_mutex_);
+  return navigation_max_speed_mps_;
+}
+
+bool SchedulerNode::publishInElevatorGoal(double x,
+                                          double y,
+                                          double z,
+                                          double heading_deg,
+                                          const std::string& frame_id,
+                                          std::string& error) {
+  if (!std::isfinite(heading_deg)) {
+    error = "headingDeg is invalid";
+    return false;
+  }
+  const double yaw = heading_deg * 3.14159265358979323846 / 180.0;
+  return publishInElevatorGoal(x, y, z,
+                               0.0,
+                               0.0,
+                               std::sin(yaw * 0.5),
+                               std::cos(yaw * 0.5),
+                               frame_id,
+                               error);
+}
+
+bool SchedulerNode::publishInElevatorGoal(double x,
+                                          double y,
+                                          double z,
+                                          double qx,
+                                          double qy,
+                                          double qz,
+                                          double qw,
+                                          const std::string& frame_id,
+                                          std::string& error) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+      !std::isfinite(qx) || !std::isfinite(qy) ||
+      !std::isfinite(qz) || !std::isfinite(qw)) {
+    error = "pose contains invalid number";
+    return false;
+  }
+  const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+  if (norm <= 1e-9) {
+    error = "orientation quaternion is zero";
+    return false;
+  }
+
+  geometry_msgs::PoseStamped goal;
+  goal.header.stamp = ros::Time::now();
+  goal.header.frame_id = frame_id.empty() ? "odom" : frame_id;
+  goal.pose.position.x = x;
+  goal.pose.position.y = y;
+  goal.pose.position.z = z;
+  goal.pose.orientation.x = qx / norm;
+  goal.pose.orientation.y = qy / norm;
+  goal.pose.orientation.z = qz / norm;
+  goal.pose.orientation.w = qw / norm;
+  in_elevator_goal_pub_.publish(goal);
+  error = "published";
+  ROS_INFO_STREAM("In-elevator goal published: topic=" << in_elevator_goal_topic_
+                  << " frame_id=" << goal.header.frame_id
+                  << " x=" << goal.pose.position.x
+                  << " y=" << goal.pose.position.y
+                  << " z=" << goal.pose.position.z
+                  << " q=(" << goal.pose.orientation.x
+                  << "," << goal.pose.orientation.y
+                  << "," << goal.pose.orientation.z
+                  << "," << goal.pose.orientation.w << ")");
+  return true;
+}
+
+bool SchedulerNode::publishNavigationGoal(double x,
+                                          double y,
+                                          double z,
+                                          double heading_deg,
+                                          const std::string& frame_id,
+                                          std::string& error) {
+  if (!std::isfinite(heading_deg)) {
+    error = "headingDeg is invalid";
+    return false;
+  }
+  const double yaw = heading_deg * 3.14159265358979323846 / 180.0;
+  return publishNavigationGoal(x, y, z,
+                               0.0,
+                               0.0,
+                               std::sin(yaw * 0.5),
+                               std::cos(yaw * 0.5),
+                               frame_id,
+                               error);
+}
+
+bool SchedulerNode::publishNavigationGoal(double x,
+                                          double y,
+                                          double z,
+                                          double qx,
+                                          double qy,
+                                          double qz,
+                                          double qw,
+                                          const std::string& frame_id,
+                                          std::string& error) {
+  std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
+  if (!radar_lock || !lio_bridge_.latestStatus().radar_localization_ready) {
+    error = "localization is not ready";
+    return false;
+  }
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+      !std::isfinite(qx) || !std::isfinite(qy) ||
+      !std::isfinite(qz) || !std::isfinite(qw)) {
+    error = "pose contains invalid number";
+    return false;
+  }
+  const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+  if (norm <= 1e-9) {
+    error = "orientation quaternion is zero";
+    return false;
+  }
+  if (emergency_stop_active_.load()) {
+    error = "emergency stop is active";
+    return false;
+  }
+  const SchedulerState task_state = task_manager_.state();
+  if (task_state == SchedulerState::Mapping ||
+      task_state == SchedulerState::Planning ||
+      task_state == SchedulerState::Running ||
+      task_state == SchedulerState::Paused) {
+    error = "navigation goal is unavailable while a task is active";
+    return false;
+  }
+  if (navigation_goal_pub_.getNumSubscribers() == 0U) {
+    error = "navigation goal subscriber is unavailable";
+    return false;
+  }
+
+  geometry_msgs::PoseStamped goal;
+  goal.header.stamp = ros::Time::now();
+  goal.header.frame_id = frame_id.empty() ? "odom" : frame_id;
+  goal.pose.position.x = x;
+  goal.pose.position.y = y;
+  goal.pose.position.z = z;
+  goal.pose.orientation.x = qx / norm;
+  goal.pose.orientation.y = qy / norm;
+  goal.pose.orientation.z = qz / norm;
+  goal.pose.orientation.w = qw / norm;
+
+  publishNavigationControlMode(0, "mqtt_navigation_goal");
+  publishNavigationStop(0, "mqtt_navigation_goal");
+  chassis_.setTaskEnabled(true);
+  navigation_goal_pub_.publish(goal);
+  error = "published";
+  ROS_INFO_STREAM("Navigation goal published: topic=" << navigation_goal_topic_
+                  << " frame_id=" << goal.header.frame_id
+                  << " x=" << goal.pose.position.x
+                  << " y=" << goal.pose.position.y
+                  << " z=" << goal.pose.position.z
+                  << " q=(" << goal.pose.orientation.x
+                  << "," << goal.pose.orientation.y
+                  << "," << goal.pose.orientation.z
+                  << "," << goal.pose.orientation.w << ")"
+                  << " source=mqtt_navigation_goal");
+  return true;
+}
+
+void SchedulerNode::setManualSpeedLimit(double speed_mps) {
+  chassis_.setManualSpeedLimit(speed_mps);
+}
+
+void SchedulerNode::resetSlowdownSpeedLimit() {
+  std::lock_guard<std::mutex> lock(navigation_control_mutex_);
+  slowdown_limit_active_ = false;
+  slowdown_limit_mps_ = 0.0;
+  slowdown_region_ids_.clear();
+  slowdown_candidate_active_ = false;
+  slowdown_candidate_limit_mps_ = 0.0;
+  slowdown_candidate_region_ids_.clear();
+  slowdown_candidate_cycles_ = 0;
+}
+
+void SchedulerNode::updateSlowdownSpeedLimit() {
+  if (task_manager_.state() != SchedulerState::Running) {
+    std::lock_guard<std::mutex> lock(navigation_control_mutex_);
+    const bool restore_base_speed = slowdown_limit_active_;
+    slowdown_limit_active_ = false;
+    slowdown_limit_mps_ = 0.0;
+    slowdown_region_ids_.clear();
+    slowdown_candidate_active_ = false;
+    slowdown_candidate_limit_mps_ = 0.0;
+    slowdown_candidate_region_ids_.clear();
+    slowdown_candidate_cycles_ = 0;
+    if (restore_base_speed) {
+      publishNavigationSpeedLocked(navigation_base_speed_mps_,
+                                   "task_not_running_slowdown_cleared");
+    }
+    return;
+  }
+  if (latest_path_.project_id.empty() || latest_path_.map_id.empty()) {
+    return;
+  }
+  const RobotStatus status = lio_bridge_.latestStatus();
+  if (!status.has_pose) {
+    ROS_WARN_THROTTLE(5.0, "Slowdown region check skipped: robot pose unavailable");
+    return;
+  }
+
+  geometry_msgs::PoseStamped source_pose;
+  source_pose.header.frame_id =
+      status.pose_frame_id.empty() ? "odom" : status.pose_frame_id;
+  source_pose.header.stamp = ros::Time(0);
+  source_pose.pose.position.x = status.pose.x;
+  source_pose.pose.position.y = status.pose.y;
+  source_pose.pose.orientation.z = std::sin(status.pose.theta * 0.5);
+  source_pose.pose.orientation.w = std::cos(status.pose.theta * 0.5);
+  geometry_msgs::PoseStamped map_pose;
+  if (source_pose.header.frame_id == "map") {
+    map_pose = source_pose;
+  } else {
+    try {
+      tf_buffer_.transform(source_pose, map_pose, "map", ros::Duration(0.02));
+    } catch (const tf2::TransformException& exception) {
+      ROS_WARN_STREAM_THROTTLE(
+          5.0, "Slowdown region check skipped: transform "
+                   << source_pose.header.frame_id << " -> map unavailable: "
+                   << exception.what());
+      return;
+    }
+  }
+
+  const std::vector<Region> regions = map_service_.slowdownRegions(
+      latest_path_.project_id, latest_path_.map_id);
+  bool candidate_active = false;
+  double candidate_limit = navigation_max_speed_limit_mps_;
+  std::vector<std::string> candidate_ids;
+  for (const Region& region : regions) {
+    if (!region.enabled || region.polygon.size() < 3U ||
+        !std::isfinite(region.speed_limit_mps) ||
+        region.speed_limit_mps <= 0.0) {
+      continue;
+    }
+    if (!pointInPolygon(map_pose.pose.position.x,
+                        map_pose.pose.position.y,
+                        region.polygon)) {
+      continue;
+    }
+    candidate_active = true;
+    candidate_limit = std::min(candidate_limit, region.speed_limit_mps);
+    candidate_ids.push_back(region.id);
+  }
+  std::sort(candidate_ids.begin(), candidate_ids.end());
+  std::ostringstream candidate_id_stream;
+  for (std::size_t index = 0; index < candidate_ids.size(); ++index) {
+    if (index > 0U) candidate_id_stream << ",";
+    candidate_id_stream << candidate_ids[index];
+  }
+  const std::string candidate_region_ids = candidate_id_stream.str();
+
+  std::lock_guard<std::mutex> lock(navigation_control_mutex_);
+  const bool same_candidate =
+      slowdown_candidate_active_ == candidate_active &&
+      slowdown_candidate_region_ids_ == candidate_region_ids &&
+      (!candidate_active ||
+       std::abs(slowdown_candidate_limit_mps_ - candidate_limit) < 1e-6);
+  if (same_candidate) {
+    ++slowdown_candidate_cycles_;
+  } else {
+    slowdown_candidate_active_ = candidate_active;
+    slowdown_candidate_limit_mps_ = candidate_active ? candidate_limit : 0.0;
+    slowdown_candidate_region_ids_ = candidate_region_ids;
+    slowdown_candidate_cycles_ = 1;
+  }
+  if (slowdown_candidate_cycles_ < slowdown_region_debounce_cycles_) return;
+
+  const bool state_changed =
+      slowdown_limit_active_ != candidate_active ||
+      slowdown_region_ids_ != candidate_region_ids ||
+      (candidate_active &&
+       std::abs(slowdown_limit_mps_ - candidate_limit) >= 1e-6);
+  if (!state_changed) return;
+
+  slowdown_limit_active_ = candidate_active;
+  slowdown_limit_mps_ = candidate_active ? candidate_limit : 0.0;
+  slowdown_region_ids_ = candidate_region_ids;
+  const double effective_speed = slowdown_limit_active_
+      ? std::min(navigation_base_speed_mps_, slowdown_limit_mps_)
+      : navigation_base_speed_mps_;
+  publishNavigationSpeedLocked(
+      effective_speed,
+      slowdown_limit_active_ ? "entered_slowdown_region"
+                             : "left_slowdown_region");
+  ROS_INFO_STREAM("Slowdown region state changed: active="
+                  << (slowdown_limit_active_ ? "true" : "false")
+                  << " project_id=" << latest_path_.project_id
+                  << " map_id=" << latest_path_.map_id
+                  << " region_ids="
+                  << (slowdown_region_ids_.empty() ? "<none>"
+                                                  : slowdown_region_ids_)
+                  << " region_limit_mps=" << slowdown_limit_mps_
+                  << " effective_speed_mps=" << effective_speed);
+}
+
+void SchedulerNode::setChassisLightingCommand(uint16_t command) {
+  chassis_.setLightingCommand(command);
+}
+
+void SchedulerNode::requestChassisFaultReset() {
+  chassis_.requestFaultReset();
+}
+
+void SchedulerNode::setChassisCylinderCommand(uint16_t command) {
+  chassis_.setCylinderCommand(command);
+}
+
+bool SchedulerNode::setChassisBrakePosition(double position) {
+  return chassis_.setBrakePosition(position);
+}
+
+void SchedulerNode::publishPath(const PlannedPath& path) {
+  nav_msgs::Path msg;
+  msg.header.frame_id = path.points.empty() ? "map" : path.points.front().header.frame_id;
+  msg.header.stamp = ros::Time::now();
+  msg.poses = path.points;
+  path_pub_.publish(msg);
+}
+
+}  // namespace tile_scheduler_cpp

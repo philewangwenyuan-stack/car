@@ -1,0 +1,48 @@
+# Local toolchains, simulation state and exported artifacts
+/.tools/
+/logs/
+/runtime/
+/artifacts/
+/backups/
+/maps/
+
+# Catkin and CMake build products
+build/
+build_sim/
+build_real/
+devel_real/
+build_bootstrap/
+devel/
+devel_sim/
+devel_bootstrap/
+install_isolated/
+build_isolated/
+devel_isolated/
+.catkin_tools/
+CMakeFiles/
+CMakeCache.txt
+/Testing/
+/ros/navigation/src/livox_ros_driver2/package.xml
+
+# Copy and Office temporary files
+__MACOSX/
+.DS_Store
+._*
+~$*
+
+# Python and Android local state
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*.rar
+*.zip
+*.tar.gz
+
+# Scheduler runtime data and historical repair copies
+/ros/scheduler/temp/
+/ros/scheduler/repair-backup-*/
+

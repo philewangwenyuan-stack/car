@@ -1,0 +1,11 @@
+# Source this AFTER /opt/ros/noetic/setup.bash.
+transcar_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+transcar_deps="$transcar_root/.tools/build-deps"
+transcar_multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+export CMAKE_PREFIX_PATH="$transcar_deps/opt/ros/noetic:$transcar_deps/usr:$transcar_deps/usr/local:${CMAKE_PREFIX_PATH:-}"
+export LD_LIBRARY_PATH="$transcar_deps/opt/ros/noetic/lib:$transcar_deps/usr/lib/$transcar_multiarch:$transcar_deps/usr/local/lib:${LD_LIBRARY_PATH:-}"
+export CPATH="$transcar_deps/usr/include:$transcar_deps/usr/local/include:${CPATH:-}"
+export LIBRARY_PATH="$transcar_deps/usr/lib/$transcar_multiarch:$transcar_deps/usr/local/lib:${LIBRARY_PATH:-}"
+export PKG_CONFIG_PATH="$transcar_deps/opt/ros/noetic/lib/pkgconfig:$transcar_deps/usr/lib/$transcar_multiarch/pkgconfig:${PKG_CONFIG_PATH:-}"
+export ROS_PACKAGE_PATH="$transcar_deps/opt/ros/noetic/share:${ROS_PACKAGE_PATH:-}"
+export PYTHONPATH="$transcar_deps/opt/ros/noetic/lib/python3/dist-packages:${PYTHONPATH:-}"

@@ -1,0 +1,325 @@
+#include <math.h>
+#include <algorithm>
+#include <cmath>
+#include <time.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <thread>
+#include <chrono>
+#include <ros/ros.h>
+#include <locale.h>
+
+#include <message_filters/subscriber.h>
+#include <message_filters/synchronizer.h>
+#include <message_filters/sync_policies/approximate_time.h>
+
+#include <std_msgs/Int8.h>
+#include <std_msgs/Float32.h>
+#include <std_msgs/Bool.h>
+#include <nav_msgs/Path.h>
+#include <nav_msgs/Odometry.h>
+#include <geometry_msgs/TwistStamped.h>
+#include <sensor_msgs/Imu.h>
+#include <sensor_msgs/PointCloud2.h>
+#include <sensor_msgs/Joy.h>
+#include <std_srvs/Trigger.h>
+
+
+#include <tf/transform_datatypes.h>
+#include <tf/transform_broadcaster.h>
+#include <tf/transform_listener.h>
+
+
+#include <sbus_decoder.h>
+
+
+
+
+
+using namespace std;
+
+const double PI = 3.1415926;
+
+ros::Publisher pubMovedPath, pubLinear_x, pubAngular_z;
+ros::Publisher pubOutElevator;
+ros::Publisher pubTinyStop, pubChassisCommand;
+
+nav_msgs::Path pathMoved;
+std_msgs::Float32 linear_x_speed;
+std_msgs::Float32 angular_z_speed;
+
+int pubSkipNum = 1;
+int pubSkipCount = 0;
+double cmdVelTimeout = 0.5;
+double taskSpeedLimit = 0.2;
+void taskSpeedCallback(const std_msgs::Float32::ConstPtr& msg) {
+    taskSpeedLimit = std::isfinite(msg->data) ? std::max(0.0, static_cast<double>(msg->data)) : 0.0;
+}
+
+bool handleMode = false;
+int safetyStop = 0;
+
+geometry_msgs::Twist latestCmdVel;
+double cmdVelTime = 0;
+double odomTime = 0;
+double handleTime = 0;
+double stopTime = 0;
+
+bool receivedCmdVel = false;
+bool receivedOdom = false;
+
+double inElevatorGoalX = 0;
+double inElevatorGoalY = 0;
+double inElevatorGoalYaw = 0;
+
+bool outElevatorMode = false;
+double outElevatorStartTime = 0.0;
+double outElevatorDuration = 30.0;
+double outElevatorGoalDist = 4.0;
+double staticOutElevatorTime = 40;
+bool navOutElevatorMode = true;
+
+// tinymove 状态机（在主循环中处理，避免服务回调阻塞导致 /stop 消息无法接收）
+int tinyMovePhase = 0;       // 0=idle, 1=已发-1等待3s, 2=已发3等待5s, 3=完成发goal
+double tinyMoveTime = 0;
+
+float tinymoveX = 0.1;
+float tinymoveZ = 0.0;
+bool tinymove = false;
+
+// 当前 odom 位姿
+double curOdomX = 0;
+double curOdomY = 0;
+double curOdomYaw = 0;
+ 
+void printCurrentTime() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t now_time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm* local_time = std::localtime(&now_time_t);
+    auto duration = now.time_since_epoch();
+    auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(duration) % 1000;
+    char time_str[100];
+    std::strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", local_time);
+    printf("%s.%03d", time_str, static_cast<int>(millis.count()));
+    printf(" - ");
+}
+
+
+
+void odomCallback(const nav_msgs::Odometry::ConstPtr& odomIn)
+{
+    odomTime = odomIn->header.stamp.toSec();
+    receivedOdom = true;
+
+    // 记录当前 odom 位姿和朝向
+    curOdomX = odomIn->pose.pose.position.x;
+    curOdomY = odomIn->pose.pose.position.y;
+    curOdomYaw = tf::getYaw(odomIn->pose.pose.orientation);
+
+    geometry_msgs::PoseStamped pathPose;
+    pathMoved.header.frame_id = "map";
+    pathMoved.header.stamp = odomIn->header.stamp;
+    pathPose.pose.position.x = odomIn->pose.pose.position.x;
+    pathPose.pose.position.y = odomIn->pose.pose.position.y;
+    pathPose.pose.position.z = odomIn->pose.pose.position.z;
+    pathPose.pose.orientation = odomIn->pose.pose.orientation;
+    pathMoved.poses.push_back(pathPose);
+}
+
+void cmd_velCallback(const geometry_msgs::Twist::ConstPtr& cmd_vel)
+{
+    latestCmdVel = *cmd_vel;
+    cmdVelTime = ros::Time::now().toSec();
+    receivedCmdVel = true;
+}
+
+void handle_dataCallback(const std_msgs::Int8::ConstPtr& handle_data)
+{
+    ROS_INFO("handle_data: %d", handle_data->data);
+    handleTime = ros::Time::now().toSec();
+    if (handle_data->data == 1)
+        handleMode = true;
+    else 
+        handleMode = false;
+}
+
+void stopHandler(const std_msgs::Int8::ConstPtr& stop)
+{
+    safetyStop = stop->data;
+    stopTime = ros::Time::now().toSec();
+}
+
+void inElevatorGoalCallback(const geometry_msgs::PoseStamped::ConstPtr& goal)
+{
+    // 记录进电梯时的电梯点位置与朝向
+    inElevatorGoalX = goal->pose.position.x;
+    inElevatorGoalY = goal->pose.position.y;
+    inElevatorGoalYaw = tf::getYaw(goal->pose.orientation);
+    ROS_INFO("In elevator: goal (%.2f, %.2f, yaw=%.2f)",
+        inElevatorGoalX, inElevatorGoalY, inElevatorGoalYaw);
+}
+
+bool outElevatorCallback(std_srvs::Trigger::Request&, std_srvs::Trigger::Response& res)
+{
+    tinyMovePhase = 1;
+    tinyMoveTime = ros::Time::now().toSec();
+
+    ROS_INFO("Out elevator: exit maneuver started");
+    ros::Duration(outElevatorDuration).sleep();
+
+    // tinymove 交给主循环状态机处理，避免服务回调阻塞 /stop 消息
+    res.success = true;
+    res.message = "Out elevator: exit maneuver started";
+    return true;
+}
+
+int main(int argc, char** argv)
+{
+    setlocale(LC_ALL, "");
+    ros::init(argc, argv, "controller");
+    ros::NodeHandle nh;
+    ros::NodeHandle nhPrivate = ros::NodeHandle("~");
+    ROS_INFO("控制器启动成功");
+
+    const double maxForwardSpeed = nhPrivate.param("max_forward_speed_mps", 0.25);
+    nhPrivate.getParam("pubSkipNum", pubSkipNum);
+    nhPrivate.getParam("cmdVelTimeout", cmdVelTimeout);
+    nhPrivate.getParam("staticOutElevatorTime", staticOutElevatorTime);
+    nhPrivate.getParam("navOutElevatorMode", navOutElevatorMode);
+    nhPrivate.getParam("outElevatorDuration", outElevatorDuration);
+    nhPrivate.getParam("outElevatorGoalDist", outElevatorGoalDist);
+    ROS_INFO("staticOutElevatorTime: %.2f, navOutElevatorMode: %d, outElevatorDuration: %.2f, outElevatorGoalDist: %.2f", staticOutElevatorTime, navOutElevatorMode, outElevatorDuration, outElevatorGoalDist);
+
+    pubChassisCommand = nh.advertise<geometry_msgs::Twist>("/cmd_vel", 1);
+    pubMovedPath = nh.advertise<nav_msgs::Path> ("/moved_path", 5);
+
+    pubLinear_x = nh.advertise<std_msgs::Float32> ("/linear_speed", 5);
+
+    pubAngular_z = nh.advertise<std_msgs::Float32> ("/angular_speed", 5);
+
+    pubTinyStop = nh.advertise<std_msgs::Int8> ("/stop", 5);
+
+    pubOutElevator = nh.advertise<geometry_msgs::PoseStamped> ("/out_elevator/goal", 5);
+
+    ros::Subscriber subTaskSpeed = nh.subscribe("/max_speed", 1, taskSpeedCallback);
+    ros::Subscriber subOdom = nh.subscribe("/odom", 5, &odomCallback);
+
+    ros::Subscriber sub_cmd_vel = nh.subscribe("/cmd_control", 5, &cmd_velCallback);
+
+    ros::Subscriber sub_handle_data = nh.subscribe("/handle_data", 5, &handle_dataCallback);
+
+    ros::Subscriber subStop = nh.subscribe<std_msgs::Int8> ("/stop", 5, stopHandler);
+
+    ros::Subscriber subElevatorGoal = nh.subscribe<geometry_msgs::PoseStamped>("/in_elevator/goal", 5, &inElevatorGoalCallback);
+
+    // 服务用独立 CallbackQueue + 线程，话题回调仍走主循环 spinOnce
+    ros::CallbackQueue serviceQueue;
+    ros::NodeHandle serviceNh;
+    serviceNh.setCallbackQueue(&serviceQueue);
+    ros::ServiceServer outElevatorService = serviceNh.advertiseService("/out_elevator/trigger", &outElevatorCallback);
+
+    std::thread serviceThread([&serviceQueue]() {
+        ros::Rate rate(10);
+        while (ros::ok()) {
+            serviceQueue.callAvailable();
+            rate.sleep();
+        }
+    });
+
+    geometry_msgs::Twist cmd_vel;
+
+    ros::Rate rate(100);
+    bool status = ros::ok();
+    while (status) {
+        ros::spinOnce();
+
+        double currentTime = ros::Time::now().toSec();
+
+        // tinymove 状态机（在主循环中处理，确保 /stop 消息能被 stopHandler 接收）
+        if (tinyMovePhase == 1) {
+            std_msgs::Int8 stopMsg;
+            stopMsg.data = -1;
+            pubTinyStop.publish(stopMsg);
+            ROS_INFO("TINY MOVE: sent -1 (start)");
+            tinyMovePhase = 2;
+            tinyMoveTime = currentTime;
+        } else if (tinyMovePhase == 2 && currentTime - tinyMoveTime >= staticOutElevatorTime) {
+            std_msgs::Int8 stopMsg;
+            stopMsg.data = 3;
+            pubTinyStop.publish(stopMsg);
+            ROS_INFO("TINY MOVE: sent 3 (stop)");
+            tinyMovePhase = 3;
+            tinyMoveTime = currentTime;
+        } else if (tinyMovePhase == 3 && currentTime - tinyMoveTime >= staticOutElevatorTime && navOutElevatorMode) {
+            // 发布出梯目标点
+            geometry_msgs::PoseStamped goalPose;
+            goalPose.header.frame_id = "odom";
+            goalPose.header.stamp = ros::Time::now();
+            goalPose.pose.position.x = curOdomX + outElevatorGoalDist * cos(curOdomYaw);
+            goalPose.pose.position.y = curOdomY + outElevatorGoalDist * sin(curOdomYaw);
+            goalPose.pose.position.z = 0.0;
+            goalPose.pose.orientation = tf::createQuaternionMsgFromYaw(curOdomYaw);
+            pubOutElevator.publish(goalPose);
+            outElevatorMode = true;
+            outElevatorStartTime = currentTime;
+            ROS_INFO("Out elevator: goal (%.2f, %.2f), mode activated",
+                goalPose.pose.position.x, goalPose.pose.position.y);
+            tinyMovePhase = 0;
+        }
+
+        double vx = latestCmdVel.linear.x;
+        double vw = latestCmdVel.angular.z;
+
+        if (!receivedCmdVel || currentTime - cmdVelTime > cmdVelTimeout) {
+            ROS_WARN_THROTTLE(1.0, "cmd_vel超时，已停车");
+            vx = 0;
+            vw = 0;
+        }
+
+        vx = std::max(-taskSpeedLimit, std::min(taskSpeedLimit, vx));
+        vx = std::min(vx, maxForwardSpeed);
+        if (vx < -0.25) vx = -0.2;
+        // if (vw < 0.01) vw = 0.0;
+        // if (vw < -0.01) vw = 0.0;
+
+        if (safetyStop < 0)
+        {
+            vx = tinymoveX;
+            vw = tinymoveZ;
+        }
+
+        if (safetyStop >= 1) vx = 0;
+        if (safetyStop >= 2) vw = 0;
+        // ROS_INFO("vx: %f, vw: %f", vx, vw);
+
+        cmd_vel.linear.x = vx;
+        cmd_vel.angular.z = vw;
+
+        pubSkipCount--;
+        if (pubSkipCount < 0) {
+            if (!handleMode)
+            {
+                pubChassisCommand.publish(cmd_vel);
+            }
+
+            linear_x_speed.data = vx;
+            angular_z_speed.data = vw;
+            pubLinear_x.publish(linear_x_speed);
+            pubAngular_z.publish(angular_z_speed);
+
+            pubSkipCount = pubSkipNum;
+        }
+
+        if (receivedOdom) {
+            pubMovedPath.publish(pathMoved);
+        }
+
+        status = ros::ok();
+        rate.sleep();
+    }
+
+
+
+
+    return 0;
+}

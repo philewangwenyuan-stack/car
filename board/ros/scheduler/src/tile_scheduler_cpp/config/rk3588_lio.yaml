@@ -1,0 +1,18 @@
+# Rear-axle midpoint is base_link. Livox moved back 0.05 m and still faces forward.
+# y/z remain at the archived values; angles are radians, translation is metres.
+# Static TF in real_robot.launch reads the same values.
+lio:
+  ros:
+    world_frame: map
+    base_frame: base_link
+    legacy_tf: false
+  extrinsic:
+    base_to_laser_x: 1.20
+    base_to_laser_y: 0.0
+    base_to_laser_z: 0.0
+    base_to_laser_roll: 0.0
+    base_to_laser_pitch: 0.0
+    base_to_laser_yaw: 0.0
+  scan_min_z: -0.10
+  wheel:
+    enabled: false

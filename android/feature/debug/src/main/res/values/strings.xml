@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_mode_title">调试模式</string>
+    <string name="debug_mode_description">实时查看正式业务 MQTT 收发和连接状态，仅供测试使用。</string>
+    <string name="debug_mode_warning">调试数据仅保存在内存中，关闭模式或重启应用后自动清空。</string>
+    <string name="debug_open_panel">打开 MQTT 调试面板</string>
+    <string name="debug_panel_title">MQTT 通信观测台</string>
+    <string name="debug_cleanup_title">服务器地图数据维护</string>
+    <string name="debug_cleanup_description">扫描并软删除当前项目中未被引用的服务器地图目录。</string>
+    <string name="debug_cleanup_action">清理残留地图</string>
+    <string name="debug_cleanup_running">清理中…</string>
+    <string name="debug_cleanup_dialog_title">清理服务器残留地图</string>
+    <string name="debug_cleanup_dialog_description">系统将扫描 TileCarrierProject/map_states，并软删除未被本机地图缓存引用的目录。</string>
+    <string name="debug_cleanup_dialog_warning">这是调试维护操作。请先确认本机已同步最新云端地图，否则可能误判仍在使用的地图目录。</string>
+    <string name="debug_cleanup_project_index">同时清理 project_index.json</string>
+    <string name="debug_cleanup_task_index">同时清理 Android/task_index.json</string>
+    <string name="debug_cleanup_cancel">取消</string>
+    <string name="debug_cleanup_confirm">开始清理</string>
+</resources>

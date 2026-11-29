@@ -1,0 +1,96 @@
+lio:
+  # Navigation LaserScan height interval in the lidar frame (m).
+  scan_min_z: -0.20
+  scan_max_z: 1.00
+  # MID-360 tag bits 2..3: reject medium/poor tiny-particle confidence for /scan only.
+  scan:
+    filter_livox_dust: true
+
+  # Map settings
+  map:
+    save_map: true
+    if_filter: false
+    save_map_dir: "map"
+    map_name: "map.pcd"
+    ds_size: 0.15
+    # Keep the existing single in-memory map until fragment merging is wired into
+    # the map-save service. Keyframe admission below prevents stationary growth.
+    save_interval: -1
+    save_min_translation: 0.10
+    save_min_rotation_deg: 2.0
+    save_min_interval_sec: 0.5
+    save_min_points: 500
+    save_motion_confirm_frames: 2
+
+  # ROS Topic input
+  ros:
+    lidar_topic: "/livox/lidar"
+    imu_topic: "/livox/imu"
+    odom_topic: "/lio/odom"
+    path_topic: "/lio/path"
+    visual_cloud_topic: "/lio/map_cloud"
+    visual_planner_cloud_topic: "/scan"
+    # Transport vehicle TF; the optional loop backend uses odom as its world frame.
+    world_frame: "map"
+    base_frame: "base_laser_link"
+    legacy_tf: true
+
+    # for simulation
+    # lidar_topic: "/livox/lidar"
+    # imu_topic: "/mavros/imu/data"
+
+  # Sensor Configuration
+  sensor:
+    lidar_type: 1
+    blind: 1.5
+    maxrange: 60.0
+    filter_rate: 3.0
+    enable_downsample: false
+    voxel_fliter_size: 0.5
+    gravity_norm: 9.7946
+    imu_type: 1
+    imu_na: 0.1
+    imu_ng: 0.1
+    imu_nba: 0.0001
+    imu_nbg: 0.0001
+
+  # Extrinsic Parameters
+  extrinsic:
+    # Same measured T_B_L as the launch static TF; metres and radians.
+    base_to_laser_x: 0.0
+    base_to_laser_y: 0.0
+    base_to_laser_z: 0.0
+    base_to_laser_roll: 0.0
+    base_to_laser_pitch: 0.0
+    base_to_laser_yaw: 0.0
+    lidar_imu: [-0.011, -0.02329, 0.04412,      # lidar in imu
+                1.0, 0.0, 0.0, 
+                0.0, 1.0, 0.0, 
+                0.0, 0.0, 1.0]
+    odom_robo: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # Transform from odom to robot frame.
+                                               # The odom frame is directly attached to the IMU frame.
+                                               # NOTE: The inverse of this transform is applied in the code.
+
+
+  # Vox hash Map
+  hash_map:
+    hash_capacity: 2000000
+    vox_resolution: 0.5
+
+  # Kalman Filter Parameters
+  kf:
+    kf_type: 0
+    kf_max_iterations: 4
+    kf_align_gravity: true
+    kf_quit_eps: 0.001
+
+  # output
+  output:
+    robot:  false
+    plan_env_world: false
+    plan_env_body:  false
+    ml_map:  false
+    planner: false
+    map:    true
+    dense:  true
+    pub_step: 1

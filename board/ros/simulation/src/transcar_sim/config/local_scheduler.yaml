@@ -1,0 +1,17 @@
+# MQTT identity and credentials are inherited from scheduler_cpp.yaml.
+# Existing tablet starts a new live map with map/clearLive rather than a
+# separate radar/mode/mapping command. Only takes effect in simulation.
+app_clear_live_starts_mapping: true
+# Tablet joystick uses screen Y (up/forward = negative).
+sim_app_manual_forward_sign: -1.0
+# Screen X grows right; positive simulator steering turns left.
+sim_app_manual_steering_sign: -1.0
+# Existing tablet vehicle sprite faces rearward at a physical yaw of zero.
+# Marker-only correction; TF, LIO, navigation and target headings stay physical.
+sim_app_robot_marker_heading_offset_deg: 180.0
+
+# Cruise speed for automatic tasks carrying the tablet default of 0.1 m/s.
+sim_default_task_speed_mps: 0.7
+
+# Signal-only elevator transit duration; no external elevator connection.
+sim_elevator_travel_sec: 1.0

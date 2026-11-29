@@ -1,0 +1,148 @@
+# RK3588 实车部署
+
+以下命令从板端项目根目录执行。系统为 Ubuntu 20.04 / ROS Noetic / ARM64。
+实车构建仅包含 `ros/navigation` 和 `ros/scheduler`，不构建 `ros/simulation`、Gazebo 插件或 Android。
+旧版 `/home/linaro/transCar`、`/home/linaro/work` 和历史地图保留。
+已有部署的 `.bashrc` 若加载 ROS 环境脚本，入口应指向当前板端工程的 `scripts/env_real.sh`。
+修改前备份：`backups/rk3588-deploy-20261127_142548/bashrc.before`。新开终端即可加载；已有终端执行下方 source 命令。
+
+## 编译与环境
+
+```bash
+bash scripts/build.sh --robot-only
+source scripts/env_real.sh
+rospack find super_lio
+rospack find tile_scheduler_cpp
+```
+
+产物分别位于 `ros/navigation/devel_real` 和 `ros/scheduler/devel_real`，构建缓存为
+`build_real`。实车定位链路为 MID360 → Livox ROS Driver 2 → Super-LIO。
+Livox SDK 使用包内源码本机编译，安装在工程 `.tools/build-deps/usr/local`，不覆盖系统 SDK。
+ARM64 实车构建使用系统已有 GNU gold 链接器：默认 BFD 在 LIO/PCL 链接阶段持续占用 CPU 而不完成，
+同一对象文件与依赖使用 gold 可正常完成链接。
+不要使用 Livox 厂家的 `build.sh`，其脚本会删除工作空间既有 build/devel/install。
+
+## 设备配置及来源
+
+| 项目 | 配置 | 依据 |
+| --- | --- | --- |
+| ROS 主控 | `192.168.8.192:11311` | 板子 eth0 与原 ROS 配置 |
+| 雷达接收网卡 | eth1 `192.168.1.5/24` | 板子现有配置 |
+| MID360s | `192.168.1.136` | `livox-config-backups/MID360s_config.before-20261119.json`、`transCar.zip`，现场 ping 可达 |
+| PLC 网卡 | eth2 `192.168.6.102/24` | 板子现有配置 |
+| PLC | `192.168.6.6:502` | 原调度配置，现场 ping 可达 |
+
+只更新新工程的 `ros/navigation/src/livox_ros_driver2/config/MID360s_config.json`，不修改雷达固件 IP。
+MQTT 身份和底盘寄存器协议沿用本次导入包，配置内的认证信息不复制到本文。
+
+雷达外参集中在 `ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml`。
+`base_link` 定义在后轴中点，+X 朝向前单轮。Livox 后移 0.05 m 后，按现场估计设置
+`base_link -> base_laser_link` 为 x=+1.20、y=0、z=0、roll/pitch/yaw=0。
+点位的坐标表示后轴中点的目标位置，箭头表示停车时的车头朝向。
+y/z 沿用归档值，雷达内部 lidar/IMU 外参保留 Livox 配置。
+旧 `relocation.yaml` 中 `odom_robo.z=0.13` 是 IMU/robot 旧输出补偿，不直接作为雷达安装高度。
+不使用仿真中的 -1.65/0/-0.2 安装变换。
+
+实车模式采用 `map -> base_link -> base_laser_link`：LIO 发布车体位姿，静态安装 TF
+由启动脚本读取同一外参文件；`/lio/odom` 转发到 `/odom` 供导航控制器使用。
+LIO 模式切换后仍加载该外参，轮速融合默认关闭。时间参数 `/use_sim_time=false`。
+
+## 启动
+
+默认启动真实雷达、调度和导航，LIO 等待 APP 发起建图或选择定位地图。
+
+```bash
+bash scripts/real_robot.sh
+```
+
+也可使用新工程的 `ros/scheduler/start.sh`。按 Ctrl+C 退出整套节点。
+启动会连接实际 PLC 和 MQTT，先确认现场允许接管，且没有其他使用同一 MQTT 身份的调度进程。
+视频推流需独立发布 `sensor_msgs/Image`，并在调度覆盖配置中设置 `srs_video_image_topic`。
+
+实车导航目标控制频率为 5 Hz，保留指令超时停车。可用 `controller_frequency:=10.0` 做对照。
+控制周期超预算时，`Slow navigation command` 会分别记录等代价地图锁的时间和局部规划器耗时，
+便于查清控制指令间隔超过 0.5 秒的原因。
+实车默认按单字写入，自动前进 `+0.10 m/s` 对应 D804 `+10`。此前现场两次自动任务
+使用 D804 `-10` 时，车辆实际后退。后续试跑中，自动正转角写成 D806 负值时车体右转，
+因此实车默认也按原符号写自动转角。`automatic_speed_sign`、`automatic_steering_sign`
+分别控制自动指令的符号，手动指令继续沿用既有映射。`motion_register_words` 决定两个模式使用的字宽，
+取值 1 或 2。双字采用有符号 32 位低字在前，避免切换模式时留下上一次指令的高字。
+现场确认 PLC 按旧自动导航的双字格式和正号读取后，可使用以下配置启动。
+
+```bash
+bash scripts/real_robot.sh \
+  automatic_speed_sign:=1 automatic_steering_sign:=1 motion_register_words:=2
+```
+
+回查历史编码可传 `automatic_speed_sign:=-1 automatic_steering_sign:=-1`。
+转向方向和单位通过前轮实际动作独立确认。最近试跑中 D838 始终为零，需要核实反馈地址及定义。
+
+直接进入建图（不启动导航）：
+
+```bash
+bash scripts/real_robot.sh lio_mode:=mapping navigation:=false
+```
+
+指定已有地图进入定位（`map_name` 不带 loc_/plan_ 前缀及扩展名）：
+
+```bash
+bash scripts/real_robot.sh \
+  lio_mode:=relocation map_dir:=/absolute/path/to/maps map_name:=site_f1
+```
+
+地图目录需同时有 `loc_site_f1.pcd` 与 `plan_site_f1.pcd`。加载后通过 APP 或 RViz
+给定 `/initialpose`，等待本次定位成功，再执行导航任务。切换建图/定位由既有模式管理器完成。
+业务状态、地图和日志默认位于 `ros/scheduler/temp/real/`。已有部署的路径选择见 [目录迁移](PROJECT_LAYOUT.md)。
+未设置开机自动启动。
+
+## 验证入口与范围
+
+```bash
+source scripts/env_real.sh
+/usr/bin/python3 scripts/check_real_deployment.py
+```
+
+该脚本使用独立 `127.0.0.1:11321` ROS master，接收真实雷达/IMU，并关闭调度 PLC 通信和
+外部 MQTT、电梯及文件服务。检查 LIO、LaserScan、静止 PCD 保存、模式切换与地图重载。
+测试地图和结果写入 `logs/deploy/stationary_*/`，不发送行驶目标、不覆盖业务地图。
+测试时不要同时运行另一套雷达驱动。该静止检查不等于 APP 联调、移动建图或实际导航验收。
+
+可选 `super_lio_loop` 在此板子缺少 GTSAM 4.2，使用轻量后端；APP 当前启动的
+`tile_3d_lio.launch` 建图/重定位主链未启用该回环后端。
+
+## 2026-11-27 验证结果
+
+- ARM64 Release 构建成功，`transCar` 与 `work/TileCarrier` 均完成，`sim_ws` 无构建产物。
+- 10 个关键可执行文件/插件库均为 ARM64，动态依赖完整，未加载旧工作空间的库。
+  记录：`logs/deploy/artifact_check.json`。
+- 四项既有 Super-LIO 测试通过：激光过滤、轮速计算、轮速 ESKF 与车体坐标变换。
+  记录：`logs/deploy/lio_ctest.log`。
+- 实车启动入口及建图/定位两种 LIO 配置解析通过，`ros/scheduler/start.sh` 使用同一入口。
+- 真实 MID360s 静态测试通过：按确认的 +1.25 m 安装外参测试，一帧 20,064 点，收到 94 帧点云、1,794 帧 IMU、56 帧 LIO 里程计和
+  71 帧 LaserScan；里程计为 `map/base_link`。导航插件加载并提供 `/move_base/make_plan` 服务，
+  静止 PCD 保存、切换定位模式、定位图和二维栅格重载成功。
+  记录：`logs/deploy/stationary_20261127_142654/results.json`；保存地图也在该目录。
+- 测试期间 PLC 通信关闭，不发送行驶目标。测试结束所有节点退出，未留下运行中的实车调度。
+
+尚未验收：人工初值后的持续定位质量、移动建图、真实 APP 完整流程、底盘指令/轮速反馈和行驶导航。
+PLC 的本次验证仅为 ping 连通，未读写其 Modbus 寄存器。
+
+
+## 同事版导航实车对照
+
+同事版导航需要单独提供的源码目录 `ros/original_navigation/` 及兼容当前 Livox/Super-LIO 链路的依赖。旧源码若仍引用 Slamware，需先移除该依赖。2026-11-29 的源码副本缺少该目录。补齐后，首次构建或已有实车构建不可用时先运行 `bash scripts/build.sh --robot-only`。
+
+```bash
+bash scripts/build.sh --original-navigation
+bash scripts/real_robot.sh navigation_profile:=original
+```
+
+同事版 LIO 发布 `map → odom → base_laser_link`，实车入口再发布雷达到 `base_link` 的零变换。原版路径跟随器输出前轮转角，实车入口把它接入调度的 `/cmd_vel`，并禁用原版直写 PLC 的控制器。APP 选图、建图及保存继续使用一体包的地图栅格适配，当前调度负责停车和底盘超时保护。
+
+两种模式共用 `ros/scheduler/temp/real/state/` 中的 APP 项目和已保存地图。同事版的运行日志和建图工作目录保存在 `ros/scheduler/temp/real_original/`。切换模式前停车并退出当前进程。执行 `bash scripts/real_robot.sh` 即可回到默认导航。
+
+只解析启动节点时可用：
+
+```bash
+bash scripts/real_robot.sh navigation_profile:=original offline:=true start_lidar:=false --nodes
+```

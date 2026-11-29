@@ -1,0 +1,76 @@
+<launch>
+  <arg name="offline" default="false"/>
+  <arg name="override_config" default=""/>
+  <arg name="simulation" default="false"/>
+  <arg name="sim_elevator_physical" default="false"/>
+  <arg name="plc_host" default="192.168.6.6"/>
+  <arg name="plc_port" default="502"/>
+  <arg name="automatic_speed_sign" default="-1"/>
+  <arg name="automatic_steering_sign" default="-1"/>
+  <arg name="motion_register_words" default="1"/>
+  <arg name="map_topic" default="/map" />
+  <arg name="odom_topic" default="/lio/odom" />
+  <arg name="navigation_map_topic" default="/tile_navigation_map" />
+  <arg name="start_3d_lio" default="true" />
+  <!-- Supported values: relocation or mapping. The two modes are mutually exclusive. -->
+  <arg name="lio_mode" default="idle" />
+  <arg name="lio_rviz" default="false" />
+  <arg name="lio_binary_map" default="true" />
+  <arg name="lio_map_dir" default="$(find super_lio)/map" />
+  <arg name="lio_map_relative_dir" default="map" />
+  <!-- Relocation uses loc_*.pcd; pcd2pgm loads the matching plan_*.pcd. -->
+  <arg name="lio_map_name" default="loc_map.pcd" />
+  <arg name="lio_map_base_name" default="map" />
+  <arg name="lio_binary_map_resolution" default="0.1" />
+  <arg name="sl_linka_port" default="8002" />
+  <arg name="file_management_enabled" default="true" />
+  <arg name="file_management_base_url" default="http://14.18.103.194:19001" />
+  <arg name="file_management_allowed_root" default="$(find tile_scheduler_cpp)/../../temp" />
+  <arg name="mqtt_enabled" default="true" />
+  <arg name="mqtt_dev_code_prefix" default="TC_" />
+  <arg name="mqtt_client_id" default="auto" />
+  <arg name="persist_state_dir" default="$(find tile_scheduler_cpp)/../../temp/tile_scheduler_state" />
+  <arg name="runtime_log_dir" default="$(find tile_scheduler_cpp)/../../temp/logs" />
+
+  <node if="$(arg start_3d_lio)"
+        pkg="tile_scheduler_cpp"
+        type="lio_mode_manager.py"
+        name="tile_lio_mode_manager"
+        output="screen"
+        required="true"
+        args="--initial-mode $(arg lio_mode) --rviz $(arg lio_rviz) --binary-map $(arg lio_binary_map) --map-relative-dir $(arg lio_map_relative_dir) --relocation-map-name $(arg lio_map_name) --map-directory $(arg lio_map_dir) --binary-map-base-name $(arg lio_map_base_name) --binary-map-resolution $(arg lio_binary_map_resolution) --map-topic $(arg map_topic)" />
+
+  <node pkg="tile_scheduler_cpp"
+        type="tile_scheduler_node"
+        name="tile_scheduler_cpp"
+        output="screen">
+    <rosparam command="load" file="$(find tile_scheduler_cpp)/config/scheduler_cpp.yaml" />
+    <rosparam if="$(eval arg('override_config') != '')" command="load" file="$(arg override_config)"/>
+    <param name="mqtt_use_ros_transport" value="$(arg offline)"/>
+    <param name="mqtt_network_latency_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
+    <param name="elevator_enabled" value="$(eval not arg('offline') and not arg('simulation'))"/>
+    <param name="simulation" value="$(arg simulation)"/>
+    <param name="sim_elevator_physical" value="$(arg sim_elevator_physical)"/>
+    <param name="simulation_plc_host" value="$(arg plc_host)"/>
+    <param name="chassis_modbus_tcp_host" value="$(arg plc_host)"/>
+    <param name="chassis_modbus_tcp_port" value="$(arg plc_port)"/>
+    <param name="chassis_modbus_automatic_speed_sign" type="int" value="$(arg automatic_speed_sign)"/>
+    <param name="chassis_modbus_automatic_steering_sign" type="int" value="$(arg automatic_steering_sign)"/>
+    <param name="chassis_modbus_motion_register_words" type="int" value="$(arg motion_register_words)"/>
+    <param name="map_topic" value="$(arg map_topic)" />
+    <param name="odom_topic" value="$(arg odom_topic)" />
+    <param name="navigation_map_topic" value="$(arg navigation_map_topic)" />
+    <param name="sl_linka_port" value="$(arg sl_linka_port)" />
+    <param name="file_management_enabled" value="$(arg file_management_enabled)" />
+    <param name="file_management_base_url" value="$(arg file_management_base_url)" />
+    <param name="file_management_allowed_root" value="$(arg file_management_allowed_root)" />
+    <param name="mqtt_enabled" value="$(arg mqtt_enabled)" />
+    <param name="mqtt_dev_code_prefix" value="$(arg mqtt_dev_code_prefix)" />
+    <param name="mqtt_client_id" value="$(arg mqtt_client_id)" />
+    <param name="persist_state_dir" value="$(arg persist_state_dir)" />
+    <!-- roslaunch normally starts nodes in ~/.ros; use deterministic project log paths. -->
+    <param name="chassis_modbus_raw_log_file" value="$(arg runtime_log_dir)/modbus_tcp.log" />
+    <param name="mqtt_traffic_log_file" value="$(arg runtime_log_dir)/mqtt.log" />
+    <param name="srs_video_ffmpeg_log" value="$(arg runtime_log_dir)/srs_video.log" />
+  </node>
+</launch>

@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='utf8'?>
+<sdf version="1.6">
+  <model name="hnlbzf_elevator">
+    <static>true</static>
+    <link name="structure">
+      <visual name="elevator_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf_elevator/meshes/elevator.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>.75 .55 .12 1</ambient>
+          <diffuse>.75 .55 .12 1</diffuse>
+        </material>
+      </visual>
+      <collision name="elevator_collision">
+        <geometry>
+          <mesh>
+            <uri>model://hnlbzf_elevator/meshes/elevator.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

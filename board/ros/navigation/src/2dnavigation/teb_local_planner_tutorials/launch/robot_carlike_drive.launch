@@ -1,0 +1,58 @@
+<!-- 
+  Simulate a differential drive robot with the teb_local_planner and costmap conversion enabled in stage:
+  - stage
+  - map_server
+  - move_base
+  - costmap_converter
+  - static map
+  - amcl
+  - rviz view
+ -->
+<launch>
+  <arg name="controller_frequency" default="10.0"/>
+
+        <!--  ************** Global Parameters ***************  -->
+        <!-- /use_sim_time is owned by the unified runtime launcher. -->
+
+        <!--  ************** Navigation ***************  -->
+	<node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+
+		<param name="controller_frequency" type="double" value="$(arg controller_frequency)" />
+        <param name="base_local_planner" value="teb_local_planner/TebLocalPlannerROS" />
+        <param name="controller_patience" value="15.0" />
+        <param name="recovery_behavior_enabled" value="false" />
+        <!-- Angular z is a steering angle from the carlike TEB plugin. -->
+        <remap from="cmd_vel_origin" to="/cmd_control" />
+  	  	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="global_costmap" />
+  	 	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="local_costmap" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/local_costmap_params.yaml" command="load" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/global_costmap_params.yaml" command="load" />
+  		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/teb_local_planner_params.yaml" command="load" />
+
+		<param name="base_global_planner" value="hybrid_astar_planner/PosePlanner" />
+        <param name="PosePlanner/min_turning_radius" value="1.22" />
+        <remap from="~PosePlanner/plan" to="/move_base/GlobalPlanner/plan" />
+		<param name="planner_frequency" value="0.0" />
+		<param name="planner_patience" value="5.0" />
+
+		<!-- <param name="base_global_planner" value="hybrid_astar_planner/HybridAStarPlanner" />
+		<param name="planner_frequency" value="0.0" />
+		<param name="planner_patience" value="5.0" /> -->
+		<!-- <param name="base_global_planner" value="carrot_planner/CarrotPlanner" />
+		<param name="planner_frequency" value="1" /> -->
+
+		<!-- <param name="base_local_planner" value="teb_local_planner/TebLocalPlannerROS" />
+		<param name="controller_frequency" value="5.0" />
+		<param name="controller_patience" value="10.0" /> -->
+
+		<!-- replace topic name -->
+		<!-- <remap from="/map" to="/tile_navigation_map" /> -->
+	</node>
+
+
+	<!--  **************** Visualisation ****************  -->
+	<!-- <node name="rviz" pkg="rviz" type="rviz" args="-d $(find teb_local_planner_tutorials)/cfg/rviz_navigation.rviz"/> -->
+	<!-- <node pkg="tf2_ros" type="static_transform_publisher" name="map2odom" 
+			args="0 0 0 0 0 0 1 map odom"/> -->
+
+</launch>

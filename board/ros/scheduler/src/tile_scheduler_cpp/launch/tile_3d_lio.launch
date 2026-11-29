@@ -1,0 +1,74 @@
+<launch>
+  <arg name="simulation" default="false"/>
+  <arg name="auto_initialize_grid" default="true"/>
+  <arg name="calibration_file" default=""/>
+  <arg name="mode" default="relocation" />
+  <arg name="rviz" default="false" />
+  <arg name="binary_map" default="true" />
+  <!-- Relative paths resolve against the Super-LIO package. -->
+  <arg name="map_relative_dir" default="map" />
+  <arg name="relocation_map_name" default="loc_map.pcd" />
+  <arg name="mapping_map_name" default="map.pcd" />
+  <arg name="map_directory" default="$(find super_lio)/map" />
+  <arg name="binary_map_base_name" default="map" />
+  <arg name="binary_map_resolution" default="0.1" />
+  <arg name="map_topic" default="/map" />
+  <arg name="realtime_grid_config" default="$(find cloud_to_occupancy_grid)/config/mid360.yaml" />
+
+  <group if="$(eval arg('mode') == 'mapping')">
+    <rosparam file="$(find super_lio)/config/livox_360.yaml" command="load" />
+    <param name="/lio/map/save_map_dir" value="$(arg map_relative_dir)" />
+    <param name="/lio/map/map_name" value="$(arg mapping_map_name)" />
+    <node pkg="super_lio" type="super_lio_node" name="super_lio_node" output="log" />
+    <include file="$(find cloud_to_occupancy_grid)/launch/mapper.launch">
+      <arg name="config" value="$(arg realtime_grid_config)" />
+      <arg name="cloud_topic" value="/lio/map_cloud" />
+      <arg name="map_topic" value="$(arg map_topic)" />
+      <arg name="reprojection_enabled" value="false" />
+      <arg name="autosave" value="false" />
+    </include>
+    <node if="$(arg rviz)" pkg="rviz" type="rviz" name="super_lio_rviz"
+          args="-d $(find super_lio)/rviz/lio.rviz" />
+  </group>
+
+  <group if="$(eval arg('mode') == 'relocation')">
+    <param name="/lio/map/preload" value="$(arg auto_initialize_grid)"/>
+    <rosparam file="$(find super_lio)/config/relocation.yaml" command="load" />
+    <param name="/lio/map/save_map_dir" value="$(arg map_relative_dir)" />
+    <param name="/lio/map/map_name" value="$(arg relocation_map_name)" />
+    <node pkg="super_lio" type="relocation_node" name="relocation_node" output="screen" />
+    <node if="$(arg rviz)" pkg="rviz" type="rviz" name="super_lio_rviz"
+          args="-d $(find super_lio)/rviz/relocation.rviz" />
+  </group>
+
+  <group if="$(arg binary_map)">
+    <include if="$(eval arg('mode') == 'relocation')"
+             file="$(find pcd2pgm)/launch/binary_map.launch">
+      <arg name="file_directory" value="$(arg map_directory)" />
+      <arg name="file_name" value="plan_$(arg binary_map_base_name)" />
+      <arg name="map_topic_name" value="$(arg map_topic)" />
+      <arg name="resolution" value="$(arg binary_map_resolution)" />
+    </include>
+
+    <!-- The upstream pcd2pgm node is service-driven and does not load on startup. -->
+    <node if="$(eval arg('mode') == 'relocation' and arg('auto_initialize_grid'))"
+          pkg="tile_scheduler_cpp"
+          type="initialize_lio_grid.py"
+          name="initialize_lio_grid"
+          output="screen"
+          args="--map-path $(arg map_directory) --map-name $(arg binary_map_base_name)" />
+  </group>
+  <!-- Project PCD files, live grid and APP point coordinates share the same
+       map frame. The archive's loop-corrected mapping has its own entry point. -->
+  <param name="/lio/ros/world_frame" value="map"/>
+  <param name="/lio/ros/base_frame" value="base_laser_link"/>
+  <param name="/lio/ros/legacy_tf" value="true"/>
+  <group if="$(arg simulation)">
+    <rosparam command="load" file="$(find transcar_sim)/config/sim_lio.yaml"/>
+    <param name="/lio/map/save_min_points" value="40"/>
+    <param name="/lio/scan_max_z" value="1.0"/>
+    <param name="/cloud_to_occupancy_grid/min_obstacle_height" value="-0.20"/>
+    <param name="/cloud_to_occupancy_grid/max_obstacle_height" value="1.50"/>
+  </group>
+  <rosparam if="$(eval arg('calibration_file') != '')" command="load" file="$(arg calibration_file)"/>
+</launch>

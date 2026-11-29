@@ -1,0 +1,183 @@
+<launch>
+  <arg name="use_mpc" default="false"/>
+  <!-- Ordinary pose goals are controlled by move_base/TEB. Only one controller may publish /cmd_control. -->
+  <arg name="use_cmu" default="false"/>
+
+  <group if="$(arg use_mpc)" ns="mpc">
+    <node name="local_planner" pkg="local_planner" type="local_planner.py" output="screen"/>
+    <node name="controller" pkg="local_planner" type="controller.py" output="screen"/>
+     <!-- <node name="obsstacle_predict" pkg="obs_param" type="obs_kf" output="log"/> -->
+     <!-- <node name="obsstacle_pub" pkg="local_map" type="local_map_pub" output="log"/> -->
+  </group>
+
+  <group if="$(arg use_cmu)" ns="cmu">
+    <!-- 传感器相对于车辆后轴中心的X偏移（前为正），单位：米 -->
+    <arg name="sensorOffsetX" default="0.0"/>
+    <!-- 传感器相对于车辆后轴中心的Y偏移（左为正），单位：米 -->
+    <arg name="sensorOffsetY" default="0.0"/>
+    <!-- 是否允许双向行驶（前进/后退），false=仅前进 -->
+    <arg name="twoWayDrive" default="true"/>
+    <!-- 最大行驶速度，单位：m/s -->
+    <arg name="maxSpeed" default="0.7"/>
+    <!-- 是否启用自主导航模式（true=按路径自主行驶，false=手柄控制） -->
+    <arg name="autonomyMode" default="true"/>
+    <!-- 自主导航模式下的默认巡航速度，单位：m/s -->
+    <arg name="autonomySpeed" default="2.0"/>
+    <!-- 从手柄控制切换到自主导航的延迟时间，单位：秒 -->
+    <arg name="joyToSpeedDelay" default="2.0"/>
+
+    <node pkg="local_planner" type="local_planner_test" name="localPlanner" output="log" required="true">
+      <!-- 预录路径文件所在目录 -->
+      <param name="pathFolder" type="string" value="$(find local_planner)/paths" />
+      <!-- 车辆长度，用于碰撞检测，单位：米 -->
+      <param name="vehicleLength" type="double" value="2.5" />
+      <!-- 车辆宽度，用于碰撞检测，单位：米 -->
+      <param name="vehicleWidth" type="double" value="1.2" />
+      <!-- 传感器X方向偏移（见上方arg说明） -->
+      <param name="sensorOffsetX" value="$(arg sensorOffsetX)" />
+      <!-- 传感器Y方向偏移（见上方arg说明） -->
+      <param name="sensorOffsetY" value="$(arg sensorOffsetY)" />
+      <!-- 是否允许双向行驶 -->
+      <param name="twoWayDrive" value="$(arg twoWayDrive)" />
+      <!-- 激光雷达点云体素滤波尺寸，越小越精细但越慢，单位：米 -->
+      <param name="laserVoxelSize" type="double" value="0.05" />
+      <!-- 地形分析点云体素滤波尺寸，单位：米 -->
+      <param name="terrainVoxelSize" type="double" value="0.2" />
+      <!-- 是否启用地形分析（坡度/台阶检测） -->
+      <param name="useTerrainAnalysis" type="bool" value="true" />
+      <!-- 是否检测障碍物（高于地面的点） -->
+      <param name="checkObstacle" type="bool" value="true" />
+      <!-- 是否在原地旋转时检测周围障碍物 -->
+      <param name="checkRotObstacle" type="bool" value="true" />
+      <!-- 障碍物检测的范围半径，单位：米 -->
+      <param name="adjacentRange" type="double" value="20.0" />
+      <!-- 障碍物高度阈值：相对地面高于此值视为障碍物，单位：米 -->
+      <param name="obstacleHeightThre" type="double" value="0.1" />
+      <!-- 地面高度阈值：相对高度低于此值视为可通行地面，单位：米 -->
+      <param name="groundHeightThre" type="double" value="0.1" />
+      <!-- 代价地图高度阈值：在此高度范围内的点计入通行代价，单位：米 -->
+      <param name="costHeightThre" type="double" value="0.1" />
+      <!-- 通行代价评分权重，越大越倾向于绕开有障碍的路径 -->
+      <param name="costScore" type="double" value="0.05" />
+      <!-- 是否使用代价地图进行路径评分 -->
+      <param name="useCost" type="bool" value="true" />
+      <!-- 每条候选路径上最少需要多少个点才视为可通行 -->
+      <param name="pointPerPathThre" type="int" value="2" />
+      <!-- 点云相对高度的最低值，低于此值丢弃（滤除地下点），单位：米 -->
+      <param name="minRelZ" type="double" value="-0.1" />
+      <!-- 点云相对高度的最高值，高于此值丢弃（滤除过高悬挂点），单位：米 -->
+      <param name="maxRelZ" type="double" value="0.1" />
+      <!-- 最大行驶速度（见上方arg说明） -->
+      <param name="maxSpeed" value="$(arg maxSpeed)" />
+      <!-- 方向权重：路径方向与车辆朝向偏差的惩罚系数 -->
+      <param name="dirWeight" type="double" value="0.01" />
+      <!-- 方向阈值：路径方向与车辆朝向偏差超过此角度(度)时惩罚增大 -->
+      <param name="dirThre" type="double" value="90.0" />
+      <!-- 是否将路径方向对齐到车辆朝向 -->
+      <param name="dirToVehicle" type="bool" value="true" />
+      <!-- 路径采样间隔缩放系数，1.0=原始间隔 -->
+      <param name="pathScale" type="double" value="0.5" />
+      <!-- 路径缩放的最小值（速度越快间隔越大，但不能低于此值） -->
+      <param name="minPathScale" type="double" value="0.5" />
+      <!-- 路径缩放的步进值（按速度逐级调整） -->
+      <param name="pathScaleStep" type="double" value="0.25" />
+      <!-- 是否根据车速自适应调整路径采样间隔 -->
+      <param name="pathScaleBySpeed" type="bool" value="true" />
+      <!-- 路径最短规划距离，单位：米 -->
+      <param name="minPathRange" type="double" value="0.5" />
+      <!-- 路径距离调整步进值，单位：米 -->
+      <param name="pathRangeStep" type="double" value="0.25" />
+      <!-- 是否根据车速自适应调整路径规划距离 -->
+      <param name="pathRangeBySpeed" type="bool" value="true" />
+      <!-- 是否在接近目标点时裁剪路径（避免超出终点） -->
+      <param name="pathCropByGoal" type="bool" value="true" />
+      <!-- 自主导航模式开关 -->
+      <param name="autonomyMode" value="$(arg autonomyMode)" />
+      <!-- 自主导航巡航速度 -->
+      <param name="autonomySpeed" value="$(arg autonomySpeed)" />
+      <!-- 手柄到自主切换延迟 -->
+      <param name="joyToSpeedDelay" value="$(arg joyToSpeedDelay)" />
+      <!-- 从手柄控制切换到障碍检测的延迟时间，单位：秒 -->
+      <param name="joyToCheckObstacleDelay" type="double" value="5.0" />
+      <!-- 到达目标点后清除路径的范围半径，单位：米 -->
+      <param name="goalClearRange" type="double" value="0.1" />
+      <!-- 目标点X坐标（相对地图），单位：米 -->
+      <param name="goalX" type="double" value="0.0" />
+      <!-- 目标点Y坐标（相对地图），单位：米 -->
+      <param name="goalY" type="double" value="0.0" />
+    </node>
+
+    <node pkg="local_planner" type="path_follower_test" name="pathFollower" output="log" required="true">
+      <!-- 传感器X方向偏移（见上方arg说明） -->
+      <param name="sensorOffsetX" value="$(arg sensorOffsetX)" />
+      <!-- 传感器Y方向偏移（见上方arg说明） -->
+      <param name="sensorOffsetY" value="$(arg sensorOffsetY)" />
+      <!-- 控制指令发布跳过数，每N次循环只发布1次（降低通信/PLC负载），0=每次都发 -->
+      <param name="pubSkipNum" type="int" value="1" />
+      <!-- 是否允许双向行驶 -->
+      <param name="twoWayDrive" value="$(arg twoWayDrive)" />
+      <!-- 前视距离（Pure Pursuit跟踪点距车辆的距离），单位：米 -->
+      <param name="lookAheadDis" type="double" value="3.0" />
+      <!-- 偏航角速率增益：航向误差到角速度的放大系数 -->
+      <param name="yawRateGain" type="double" value="1.0" />
+      <!-- 停车状态下的偏航角速率增益（原地旋转调整朝向时使用） -->
+      <param name="stopYawRateGain" type="double" value="1.5" />
+      <!-- 最大偏航角速率，单位：度/秒 -->
+      <param name="maxYawRate" type="double" value="10.0" />
+      <!-- 最大行驶速度（见上方arg说明） -->
+      <param name="maxSpeed" value="$(arg maxSpeed)" />
+      <!-- 最大加速度，单位：m/s² -->
+      <param name="maxAccel" type="double" value="0.2" />
+      <!-- 前进/后退方向切换的最小时间间隔，单位：秒 -->
+      <param name="switchTimeThre" type="double" value="1.0" />
+      <!-- 方向偏差阈值：航向偏差小于此值(弧度)时不再修正方向 -->
+      <param name="dirDiffThre" type="double" value="0.8" />
+      <!-- 停车距离阈值：距终点小于此值时停车，单位：米 -->
+      <param name="stopDisThre" type="double" value="0.03" />
+      <!-- 减速距离阈值：距终点小于此值时开始减速，单位：米 -->
+      <param name="slowDwnDisThre" type="double" value="1.0" />
+      <!-- 是否根据车身姿态角速率(俯仰/横滚角速度)自动减速 -->
+      <param name="useInclRateToSlow" type="bool" value="true" />
+      <!-- 车身姿态角速率阈值：odom的twist.angular.x/y超过此值(度/秒)时触发减速 -->
+      <param name="inclRateThre" type="double" value="45.0" />
+      <!-- 一级减速比例（角速率过大时的速度乘数，0.25=降至25%速度） -->
+      <param name="slowRate1" type="double" value="0.25" />
+      <!-- 二级减速比例（持续颠簸时的速度乘数，0.5=降至50%速度） -->
+      <param name="slowRate2" type="double" value="0.5" />
+      <!-- 一级减速持续时间，单位：秒 -->
+      <param name="slowTime1" type="double" value="3.0" />
+      <!-- 二级减速持续时间，单位：秒 -->
+      <param name="slowTime2" type="double" value="3.0" />
+      <!-- 是否根据车身姿态角(roll/pitch)过大自动停车 -->
+      <param name="useInclToStop" type="bool" value="true" />
+      <!-- 停车姿态角阈值：roll或pitch超过此值(度)时自动停车 -->
+      <param name="inclThre" type="double" value="45.0" />
+      <!-- 姿态角触发停车后的停留时间，单位：秒 -->
+      <param name="stopTime" type="double" value="5.0" />
+      <!-- 停车时是否禁止原地旋转（true=停车即锁定方向） -->
+      <param name="noRotAtStop" type="bool" value="true" />
+      <!-- 到达目标点时是否禁止原地旋转调整朝向 -->
+      <param name="noRotAtGoal" type="bool" value="true" />
+      <!-- 自主导航模式开关 -->
+      <param name="autonomyMode" value="$(arg autonomyMode)" />
+      <!-- 自主导航巡航速度 -->
+      <param name="autonomySpeed" value="$(arg autonomySpeed)" />
+      <!-- 手柄到自主切换延迟 -->
+      <param name="joyToSpeedDelay" value="$(arg joyToSpeedDelay)" />
+    </node>
+  </group>
+
+  <node pkg="local_planner" type="controller_test" name="controller" output="log" required="true">
+    <!-- 静态出梯时间，单位：秒 -->
+    <param name="staticOutElevatorTime" type="double" value="3.0" />
+    <!-- 是否导航出梯 -->
+    <param name="navOutElevatorMode" type="bool" value="true" />
+    <!-- 出梯持续时间，单位：秒 -->
+    <param name="outElevatorDuration" type="double" value="80.0" />
+    <!-- 出梯目标点距离，单位：米 -->
+    <param name="outElevatorGoalDist" type="double" value="4.0" />
+  </node>
+  <!-- <node pkg="tf" type="static_transform_publisher" name="vehicleTransPublisher" args="-$(arg sensorOffsetX) -$(arg sensorOffsetY) 0 0 0 0 /sensor /vehicle 1000"/> -->
+  
+
+</launch>

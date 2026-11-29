@@ -1,0 +1,6 @@
+# 电梯控制服务
+int32 command                    # 控制命令（模式切换/楼层/频率等）
+---
+bool success                     # 是否成功
+string message                   # 响应消息
+int32 command                    # 返回执行的命令

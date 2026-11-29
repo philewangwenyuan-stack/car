@@ -1,0 +1,231 @@
+#include "tile_scheduler_cpp/scheduler_node.hpp"
+#include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
+
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <fcntl.h>
+#include <fstream>
+#include <limits>
+#include <set>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <tf2/utils.h>
+#include <std_srvs/Trigger.h>
+
+namespace tile_scheduler_cpp {
+
+using namespace scheduler_node_helpers;
+
+bool SchedulerNode::upsertTaskPoint(const TaskPoint& point, std::string& error) {
+  const bool is_live_map = point.map_id == "LIVE_MAP";
+  nav_msgs::OccupancyGrid current_map;
+  const bool valid_live_map = is_live_map &&
+      map_service_.activeProjectId() == point.project_id &&
+      map_service_.activeMapId() == "LIVE_MAP" && currentMap(current_map);
+  if (!valid_live_map && !map_service_.hasMap(point.project_id, point.map_id)) {
+    error = "mapId does not belong to projectId";
+    return false;
+  }
+  if (!task_points_.upsert(point, error)) return false;
+  if (!is_live_map && !project_index_.upsertPoint(point)) {
+    ROS_ERROR_STREAM("Failed to update project index for point: project_id="
+                     << point.project_id << " point_id=" << point.id);
+  }
+  return true;
+}
+
+bool SchedulerNode::deleteTaskPoint(const std::string& project_id, const std::string& point_id) {
+  const bool removed = task_points_.remove(project_id, point_id);
+  if (removed && !project_index_.removePoint(project_id, point_id)) {
+    ROS_ERROR_STREAM("Failed to update project index after point deletion: project_id="
+                     << project_id << " point_id=" << point_id);
+  }
+  return removed;
+}
+
+bool SchedulerNode::getTaskPoint(const std::string& project_id, const std::string& point_id, TaskPoint& out) const {
+  return task_points_.get(project_id, point_id, out);
+}
+
+std::vector<TaskPoint> SchedulerNode::listTaskPoints(const std::string& project_id,
+                                                     const std::string& map_id,
+                                                     const std::string& type) const {
+  return task_points_.list(project_id, map_id, type);
+}
+
+bool SchedulerNode::setRoadNetwork(RoadNetwork& network, std::string& error) {
+  const bool is_live_map = network.map_id == "LIVE_MAP";
+  nav_msgs::OccupancyGrid current_map;
+  const bool valid_live_map = is_live_map &&
+      map_service_.activeProjectId() == network.project_id &&
+      map_service_.activeMapId() == "LIVE_MAP" && currentMap(current_map);
+  if (!valid_live_map && !map_service_.hasMap(network.project_id, network.map_id)) {
+    error = "mapId does not belong to projectId";
+    return false;
+  }
+  if (!road_networks_.set(network, error)) return false;
+  if (!is_live_map && !project_index_.upsertRoadNetwork(network)) {
+    ROS_ERROR_STREAM("Failed to update project index for road network: project_id="
+                     << network.project_id << " map_id=" << network.map_id);
+  }
+  return true;
+}
+
+bool SchedulerNode::getRoadNetwork(const std::string& project_id, const std::string& map_id, RoadNetwork& out) const {
+  return road_networks_.get(project_id, map_id, out);
+}
+
+bool SchedulerNode::deleteRoadNetwork(const std::string& project_id, const std::string& map_id) {
+  const bool removed = road_networks_.remove(project_id, map_id);
+  if (removed && !project_index_.removeRoadNetwork(project_id, map_id)) {
+    ROS_ERROR_STREAM("Failed to update project index after road network deletion: project_id="
+                     << project_id << " map_id=" << map_id);
+  }
+  return removed;
+}
+
+bool SchedulerNode::activeTaskMatches(const std::string& project_id, const std::string& task_id) const {
+  const TaskRuntimeStatus status = task_manager_.runtimeStatus();
+  return !project_id.empty() && status.project_id == project_id &&
+         (task_id.empty() || status.task_id == task_id);
+}
+
+void SchedulerNode::tick(const ros::TimerEvent&) {
+  lio_bridge_.updateLocalizationTimeout();
+  if (chassis_.consumeEmergencyStopCleared()) {
+    if (emergency_stop_active_.exchange(false)) {
+      publishNavigationControlMode(1, "chassis_emergency_stop_recovered");
+      publishNavigationStop(3, "chassis_emergency_stop_recovered");
+      chassis_.stopMotion();
+      chassis_.setTaskEnabled(false);
+      ROS_WARN("Software emergency stop cleared after PLC confirmed D848=0; "
+               "task remains stopped");
+    }
+  }
+  nav_msgs::OccupancyGrid grid;
+  if (map_service_.activeMapId() == "LIVE_MAP" && lio_bridge_.latestMap(grid)) {
+    map_service_.setRawMap(grid);
+  }
+  const auto operation = task_manager_.runtimeStatus().operation_state;
+  if (task_manager_.state() == SchedulerState::Running &&
+      (operation == OperationState::Transporting || operation == OperationState::ReturningToLoading)) {
+    bool navigation_pose_ready = lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id);
+    try {
+      const auto transform = tf_buffer_.lookupTransform("map", "base_link", ros::Time(0));
+      navigation_pose_ready = navigation_pose_ready &&
+          (ros::Time::now() - transform.header.stamp).toSec() < 1.0;
+    } catch (const tf2::TransformException&) { navigation_pose_ready = false; }
+    if (!navigation_pose_ready) pauseTask("localization_lost_or_stale");
+  }
+  const SchedulerState before = task_manager_.state();
+  const RobotStatus robot = currentStatus();
+  chassis_.traceContext(task_manager_.runtimeStatus(), robot, latest_path_);
+  if (task_manager_.tick(robot)) {
+    if (!navigation_retry_used_ && robot.chassis_connected && robot.chassis.valid &&
+        robot.radar_localization_ready && !emergency_stop_active_.load() &&
+        !latest_path_.points.empty()) {
+      navigation_retry_used_ = true;
+      auto goal = latest_path_.points.back();
+      goal.header.stamp = ros::Time::now();
+      navigation_goal_pub_.publish(goal);
+      ROS_WARN_STREAM("Navigation stalled; requesting one replan to the same goal x="
+                      << goal.pose.position.x << " y=" << goal.pose.position.y);
+    } else {
+      pauseTask("navigation_no_progress");
+    }
+  }
+  TransportPhase transport_phase;
+  {
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    transport_phase = transport_phase_;
+  }
+  if (transport_phase == TransportPhase::WaitingForLocalization) {
+    std::string localization_error;
+    if (!dispatchAfterElevatorExit(localization_error)) {
+      handleElevatorFailure(localization_error, 0);
+    }
+  }
+  updateSlowdownSpeedLimit();
+  if (task_manager_.state() == SchedulerState::Running &&
+      latest_path_.map_id == "LIVE_MAP" &&
+      navigation_map_live_update_hz_ > 0.0) {
+    const ros::Time now = ros::Time::now();
+    bool update_due = false;
+    {
+      std::lock_guard<std::mutex> lock(navigation_map_mutex_);
+      update_due = last_navigation_map_publish_time_.isZero() ||
+          (now - last_navigation_map_publish_time_).toSec() >=
+              1.0 / navigation_map_live_update_hz_;
+    }
+    if (update_due) {
+      std::string map_error;
+      if (!publishNavigationMap(latest_path_.project_id,
+                                latest_path_.map_id,
+                                map_error)) {
+        ROS_WARN_STREAM_THROTTLE(
+            5.0, "Live navigation map update skipped: " << map_error);
+      }
+    }
+  }
+  if (before == SchedulerState::Running && task_manager_.state() == SchedulerState::Completed) {
+    bool transport_active, passing_waypoint;
+    {
+      std::lock_guard<std::mutex> lock(transport_mutex_);
+      transport_active = transport_task_active_;
+      passing_waypoint = transport_active && transport_phase_ == TransportPhase::ToWaypoint;
+    }
+    if (!passing_waypoint) {
+      publishNavigationStop(3, "task_leg_completed");
+      publishNavigationControlMode(1, "task_leg_completed");
+      chassis_.stopMotion();
+      chassis_.setTaskEnabled(false);
+    }
+    if (transport_active) {
+      handleTransportLegCompleted();
+    } else {
+      task_manager_.setOperationState(completedOperationState());
+    }
+    ROS_INFO_STREAM("Task leg completed: " << (passing_waypoint ? "waypoint passed" : "vehicle stopped"));
+  }
+  finishTaskExecutionIfTerminal();
+  task_execution_logger_.update(task_manager_.runtimeStatus());
+}
+
+void SchedulerNode::finishTaskExecutionIfTerminal() {
+  if (!task_execution_logger_.active()) return;
+  const TaskRuntimeStatus status = task_manager_.runtimeStatus();
+  std::string final_status;
+  if (status.state == SchedulerState::Completed) {
+    final_status = "completed";
+  } else if (status.state == SchedulerState::Stopped) {
+    final_status = status.reason.find("emergency_stop") != std::string::npos
+                       ? "emergency_stopped"
+                       : "manual_stopped";
+  } else if (status.state == SchedulerState::Error) {
+    final_status = "failed";
+  } else {
+    return;
+  }
+  task_execution_logger_.finish(status, final_status, status.reason);
+}
+
+OperationState SchedulerNode::completedOperationState() const {
+  const TaskConfig task = task_manager_.taskConfig();
+  if (task.end_point_id.empty()) return OperationState::Idle;
+  TaskPoint point;
+  if (!task_points_.get(task.project_id, task.end_point_id, point)) return OperationState::Idle;
+  if (point.type == "loading") return OperationState::Loading;
+  if (point.type == "unloading") return OperationState::Unloading;
+  if (point.type == "parking") return OperationState::Parking;
+  return OperationState::Idle;
+}
+
+}  // namespace tile_scheduler_cpp

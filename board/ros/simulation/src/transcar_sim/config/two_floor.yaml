@@ -1,0 +1,35 @@
+# Design dimensions in metres. The elevator is a functional proxy for the supplied RFA.
+building:
+  length: 24.0
+  width: 18.0
+  storey: 3.6
+  slab: 0.24
+  wall: 0.22
+  doorway: 2.6
+  # The south and north sides may be opened for viewing from outside.
+  open_sides: [south]
+  curb_height: 0.30
+elevator:
+  length: 4.4
+  width: 3.0
+  height: 2.7
+  sill_gap: 0.05
+  speed: 0.65
+  door_speed: 0.55
+# Centre x, centre y, length, width, height. Vary the layout between storeys.
+concrete_blocks:
+  F1:
+    - [-4.7, -2.8, 1.25, 0.85, 0.90]
+    - [3.0, 3.4, 0.85, 1.15, 1.25]
+  F2:
+    - [-5.5, -3.1, 0.95, 1.35, 1.15]
+    - [4.4, 2.8, 1.50, 0.70, 0.85]
+points:
+  F1:
+    pickup: [-7.5, 4.2, 0.0]
+    parking: [6.0, 0.0, 0.0]
+    landing: [20.0, 0.0, 3.14159]
+  F2:
+    landing: [9.6, 0.0, 3.14159]
+    exit_buffer: [6.0, 0.0, 3.14159]
+    dropoff: [-6.5, 4.2, 0.0]

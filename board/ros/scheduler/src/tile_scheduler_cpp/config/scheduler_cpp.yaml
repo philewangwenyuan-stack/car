@@ -1,0 +1,224 @@
+# C++ scheduler configuration for TileCarrier.
+
+map_topic: /map
+odom_topic: /lio/odom
+# 定位质量由 /lio/odom.pose.covariance 计算。位置标准差达到 0.1 m、航向标准差达到
+# 10 度时分别贡献 1 个归一化不确定度；质量 = 100 / (1 + 两项之和)。
+localization_quality_position_reference_m: 0.1
+localization_quality_heading_reference_deg: 10.0
+# TileCarrier keeps maps, previews, paths and robot heading in the original map frame.
+# No alignment/app rotation is applied; SL-Link rotation fields are always zero.
+
+persist_state_dir: temp/tile_scheduler_state
+task_execution_log_enabled: true
+task_execution_log_file_name: task_execution_history.jsonl
+# 保存地图时生成的原始及叠层预览图最长边，单位像素。
+saved_map_preview_max_edge: 640
+
+default_path_spacing: 0.925
+path_waypoint_radius: 0.30
+navigation_stall_timeout_sec: 30.0
+path_goal_reach_dist: 0.15
+path_goal_yaw_tolerance: 0.1745329252  # 10 degrees
+path_goal_stopped_speed: 0.02
+path_goal_settle_sec: 0.4
+scheduler_tick_hz: 5.0
+
+# 运输任务直接向导航发送点位目标，不在调度程序内生成全局路径。
+navigation_goal_topic: /move_base_simple/goal
+# 导航停车接口：0 表示开始/允许运行，3 表示停车。
+navigation_stop_topic: /stop
+# 导航控制模式：0 表示自动模式，1 表示手动模式。
+navigation_control_mode_topic: /handle_data
+# 导航最大速度，单位 m/s，通过 latched std_msgs/Float32 发布。
+navigation_max_speed_topic: /max_speed
+navigation_max_speed_mps: 1.0
+navigation_max_speed_limit_mps: 3.0
+# 指定位置控制：MQTT /navigation/in_elevator/goal 转发到该 ROS 话题。
+in_elevator_goal_topic: /in_elevator/goal
+# 目标楼层到站并开门后调用一次；success=true 表示出梯动作完成。
+out_elevator_trigger_service: /out_elevator/trigger
+# 导航约束地图：路网外、裁剪区外和障碍区内写为占用。
+navigation_map_topic: /tile_navigation_map
+# false：保留路网内原始栅格（默认）；true：路网内原始占用和未知栅格全部清为可通行。
+# 无论该参数取值如何，障碍区、擦除区和裁剪区都继续按各自规则生效。
+navigation_map_clear_road_interior: true
+# LIVE_MAP 任务运行期间的约束地图刷新频率；历史地图仅在发送目标点前发布。
+navigation_map_live_update_hz: 1.0
+# 连续多个调度周期判断结果一致后才切换减速状态，避免边界抖动。
+slowdown_region_debounce_cycles: 3
+
+manual_speed_limit_mps: 0.15
+
+# TileCarrier controls the PLC directly over Modbus TCP; no chassis-driver package is used.
+chassis_modbus_tcp_enabled: true
+chassis_modbus_tcp_host: 192.168.6.6
+chassis_modbus_tcp_port: 502
+chassis_modbus_tcp_unit_id: 1
+chassis_modbus_tcp_timeout_ms: 200
+chassis_modbus_tcp_poll_hz: 5.0
+# Modbus TCP 原始帧独立日志；每次启动清空旧日志，运行期间追加 TX/RX 十六进制数据。
+chassis_modbus_raw_log_enabled: true
+chassis_modbus_raw_log_file: temp/logs/modbus_tcp.log
+chassis_modbus_tcp_reconnect_sec: 1.0
+# 超过该时间没有新的导航/摇杆速度指令，调度向 PLC 下发停止。
+chassis_modbus_command_timeout_sec: 1.0
+# 最后一条摇杆指令后最多持续写零速度的时间；达到该时间后停止写 D804/D806。
+chassis_modbus_manual_zero_write_duration_sec: 2.0
+# 油缸上升/下降命令看门狗；持续控制期间需重复发送，超时自动向 D810 写 0。
+chassis_modbus_cylinder_command_timeout_sec: 1.0
+# 油缸、照明、异常复位指令超过该时间后不再向 Modbus 补写旧命令。
+chassis_modbus_auxiliary_command_expiry_sec: 2.0
+# 异常复位向 D809 写 1 后保持该时长，再写 0；期间不阻塞状态轮询。
+chassis_modbus_fault_reset_hold_sec: 1.0
+chassis_modbus_heartbeat_period_sec: 0.1
+# Modbus 地址模式：
+# plc        = 按 PLC 地址发送，D800 -> 800，D830 -> 830。
+# document   = 按表格 MODBUS 地址发送，40001 -> 40001，40030 -> 40030。
+# zero_based = 标准 Modbus PDU 零基地址，40001 -> 0，40030 -> 29。
+chassis_modbus_address_mode: plc
+chassis_modbus_use_document_address: false
+chassis_modbus_command_start_address: 800
+chassis_modbus_command_register_count: 19
+chassis_modbus_status_start_address: 830
+chassis_modbus_status_register_count: 29
+# 目标速度写 D804，目标转向角写 D806，均按 -value * 100 写入单个有符号 16 位寄存器，
+# 用于适配现场 PLC/底盘方向：上位机前进/左转对应 PLC 负值。
+chassis_modbus_speed_scale: 100.0
+chassis_modbus_steering_scale: 100.0
+chassis_modbus_brake_scale: 1000.0
+# PLC 状态寄存器偏移以 D830 为 0，依据 20260806 IO 表。
+chassis_modbus_system_status_offset: 1
+chassis_modbus_run_status_offset: 2
+chassis_modbus_operation_mode_offset: 3
+chassis_modbus_brake_status_offset: -1
+chassis_modbus_left_wheel_speed_status_offset: 4
+chassis_modbus_right_wheel_speed_status_offset: 6
+chassis_modbus_steering_status_offset: 8
+chassis_modbus_cylinder_status_offset: 10
+chassis_modbus_battery_status_offset: 12
+chassis_modbus_lighting_status_offset: 16
+# batteryLevel = 电量寄存器原始值 / chassis_modbus_battery_scale
+chassis_modbus_battery_scale: 1.0
+chassis_modbus_max_speed_mps: 3.0
+# 阿克曼底盘目标转向角范围：-0.8～0.8 rad（约 -45.84°～45.84°）。
+chassis_modbus_max_steering_rad: 0.8
+chassis_modbus_task_mode_value: 2
+chassis_modbus_manual_mode_value: 1
+
+# Digital construction platform file-management HTTP API.
+file_management_enabled: true
+file_management_base_url: http://14.18.103.194:19001
+file_management_timeout_sec: 300
+# 大文件自动分片上传：达到 10MB 时按 5MB 分片，每个请求失败最多尝试 3 次。
+file_management_chunk_threshold_mb: 10
+file_management_chunk_size_mb: 5
+file_management_upload_retry_count: 3
+file_management_upload_retry_delay_sec: 2.0
+# MQTT file/upload may only upload regular files below this directory. Launch 默认会覆盖为 TileCarrier/temp 绝对路径。
+file_management_allowed_root: temp
+# 保存、删除地图默认只操作本地；需要同步服务器时单独调用 MQTT /project/upload。
+map_delete_sync_file_server_enabled: false
+
+lio_mapping_mode_service: /tile_lio_mode_manager/enter_mapping
+lio_localization_mode_service: /tile_lio_mode_manager/enter_localization
+lio_save_map_service: /lio/get_3dmap
+lio_load_localization_map_service: /lio/set_loc_map
+lio_load_grid_map_service: /pcd2pgm/get_pgm
+lio_mode_topic: /tile_lio_mode
+lio_initial_pose_topic: /initialpose
+lio_localization_timeout_sec: 30.0
+# 地图导入后等待人工 /initialpose 和定位成功的总时限。
+lio_localization_wait_timeout_sec: 120.0
+
+sl_linka_host: 0.0.0.0
+sl_linka_port: 8002
+
+# MQTT 协议桥接（默认关闭）
+# 默认由 C++ 调度程序直接登录 MQTT broker。
+# 如需兼容外部 MQTT 网关，可设置 mqtt_use_ros_transport=true，使用下面两个 ROS String 适配口。
+mqtt_enabled: true
+# MQTT 主动上报使用平台固定 002 命名空间，控制命令使用设备编码：
+# rg/cloud/deviceData/002/<devCode>
+# rg/cloud/deviceState/002/<devCode>/online|offline
+# rg/cloud/deviceCtrl/<devCode>/...
+# 小车唯一设备编码：MQTT、电梯请求用户编码、视频流名称和播放地址共用。
+# 设置为 auto 时才会读取 RK3588 serial-number 或 machine-id。
+# device_code: XM00013326072415543179801
+device_code: XM00021626112514223495400
+mqtt_dev_code_prefix: TC_
+mqtt_broker_host: 14.18.91.10
+mqtt_broker_port: 1883
+mqtt_client_id: auto
+# 临时联调账号；正式部署前应迁移到设备本地密钥文件或环境变量。
+# 环境变量仅在这里留空时回退读取：MQTT_USERNAME/MQTT_PASSWORD 或
+# MQTT_ACCESS_KEY/MQTT_ACCESS_SECRET。
+# mqtt_username: "YMN6NVTF3Q6YFMBMQJMLTMWW"
+mqtt_username: "E7S0IPKLUBVAN5E7MMSFOWY4"
+# mqtt_password: "3A8DA3B2E69483D0965AB5239B7FE5BC04E3CEFE" 
+mqtt_password: "B8B7BAFC78EF9C1DD7CAAF5CE67E64963097561C"
+mqtt_keepalive_sec: 60
+mqtt_qos: 1
+mqtt_use_ros_transport: false
+# 留空时根据最终 projectId/devCode 自动生成订阅主题。
+mqtt_sub_topics: []
+mqtt_incoming_ros_topic: /tile_scheduler/mqtt/incoming
+mqtt_outgoing_ros_topic: /tile_scheduler/mqtt/outgoing
+mqtt_status_period_sec: 3.0
+# 后台 ICMP 测量 MQTT broker 网络延迟，不阻塞 MQTT 收发线程。
+mqtt_network_latency_enabled: true
+mqtt_network_latency_period_sec: 5.0
+mqtt_network_latency_timeout_ms: 1000
+mqtt_global_path_topic: /move_base/GlobalPlanner/plan
+mqtt_global_path_max_points: 1000
+mqtt_moved_path_topic: /moved_path
+mqtt_path_points_topic: /free_points
+mqtt_auxiliary_path_max_points: 5000
+# MQTT 独立收发日志；每次启动清空旧日志，运行期间追加完整 topic 和 JSON payload。
+mqtt_traffic_log_enabled: true
+mqtt_traffic_log_file: temp/logs/mqtt.log
+# 设备状态仍按上面的周期上报，但 mqtt.log 中每 10 秒只保留一条状态记录。
+mqtt_status_log_period_sec: 10.0
+
+# PKPM 电梯平台。跨楼层任务到达泊车点后自动申请、呼梯和轮询到站。
+elevator_enabled: true
+elevator_base_url: "https://cloud.dev.pkpm.cn/bimserver/map/v3"
+# 电梯自身编码独立配置，不随小车 device_code 改变。
+elevator_device_code: "XM00013326070810172541240"
+# 电梯与文件服务器共用 MQTT 操作指令携带的平台 token，不在配置文件保存。
+elevator_http_timeout_sec: 15
+elevator_poll_period_sec: 2.0
+elevator_apply_timeout_sec: 300.0
+elevator_travel_timeout_sec: 300.0
+# 网络或平台请求失败后的状态确认/控制补偿策略。
+elevator_retry_count: 5
+elevator_retry_interval_sec: 10.0
+
+# SRS WebRTC/WHIP video publishing. The FFmpeg binary must provide the WHIP muxer.
+srs_video_image_topic: ""
+srs_video_stream_name: auto
+srs_video_whip_url: "http://219.135.183.242:1985/rtc/v1/whip/?app=live&stream={stream}"
+srs_video_play_url: "http://219.135.183.242:8088/live/{stream}.flv"
+srs_video_ffmpeg_path: /usr/local/bin/ffmpeg-whip
+# WHIP FFmpeg 未安装时，使用系统 FFmpeg 经 RTMP 推入同一 SRS 流。
+srs_video_rtmp_fallback_enabled: true
+srs_video_rtmp_fallback_url: "rtmp://219.135.183.242:1935/live/{stream}"
+srs_video_rtmp_ffmpeg_path: /usr/bin/ffmpeg
+# 没有 Rockchip MPP 插件的工控机使用系统 FFmpeg 软件编码；装有 mpph264enc 时可改回 gstreamer_mpp。
+srs_video_rtmp_backend: ffmpeg
+srs_video_gstreamer_path: /usr/bin/gst-launch-1.0
+srs_video_ffmpeg_log: /tmp/tilecarrier_srs_ffmpeg.log
+# FFmpeg WHIP/RTMP 后端使用的编码器。GStreamer MPP 后端固定使用 mpph264enc。
+srs_video_codec: libx264
+srs_video_fps: 10
+srs_video_max_width: 640
+srs_video_bitrate_kbps: 800
+srs_video_keyframe_interval: 20
+srs_video_reconnect_sec: 3.0
+
+# Legacy SL-Link video-info response now points to the SRS HTTP-FLV playback URL.
+rtsp_enabled: true
+rtsp_url: http://219.135.183.242:8088/live/{device_code}.flv
+rtsp_codec: h264
+rtsp_width: 1280
+rtsp_height: 720

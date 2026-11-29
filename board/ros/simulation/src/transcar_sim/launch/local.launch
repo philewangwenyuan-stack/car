@@ -1,0 +1,45 @@
+<launch>
+  <arg name="gui" default="true"/>
+  <arg name="lidar_backend" default="gpu_ray"/>
+  <arg name="scene" default="single_floor"/>
+  <arg name="spawn_x" default="$(eval -5 if arg('scene') == 'hnlbzf' else 0)"/>
+  <arg name="spawn_y" default="$(eval 10.6 if arg('scene') == 'hnlbzf' else 0)"/>
+  <arg name="spawn_yaw" default="0"/>
+  <arg name="spawn_floor" default="$(eval 3 if arg('scene') == 'hnlbzf' else 1)"/>
+  <arg name="offline" default="false"/>
+  <arg name="sl_linka_port" default="8002"/>
+  <arg name="lio_mode" default="mapping"/>
+  <arg name="navigation" default="false"/>
+  <arg name="map_name" default="map"/>
+  <arg name="map_directory"/>
+  <arg name="map_relative_dir"/>
+  <arg name="state_dir"/>
+  <arg name="log_dir"/>
+  <arg name="scheduler_config" default="$(find transcar_sim)/config/local_scheduler.yaml"/>
+  <include file="$(find transcar_sim)/launch/runtime.launch">
+    <arg name="role" value="all"/>
+    <arg name="sl_linka_port" value="$(arg sl_linka_port)"/>
+    <arg name="scheduler_odom_topic" value="/lio/robo/odom"/>
+    <arg name="spawn_x" value="$(arg spawn_x)"/>
+    <arg name="spawn_yaw" value="$(arg spawn_yaw)"/>
+    <arg name="spawn_y" value="$(arg spawn_y)"/>
+    <arg name="scene" value="$(arg scene)"/>
+    <arg name="spawn_floor" value="$(arg spawn_floor)"/>
+    <arg name="mode" value="sim"/>
+    <arg name="plc_host" value="127.0.0.1"/>
+    <arg name="plc_bind" value="127.0.0.1"/>
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="lidar_backend" value="$(arg lidar_backend)"/>
+    <arg name="offline" value="$(arg offline)"/>
+    <arg name="file_management_enabled" value="$(eval not arg('offline'))"/>
+    <arg name="file_management_allowed_root" value="$(arg state_dir)"/>
+    <arg name="lio_mode" value="$(arg lio_mode)"/>
+    <arg name="navigation" value="$(arg navigation)"/>
+    <arg name="map_name" value="$(arg map_name)"/>
+    <arg name="map_directory" value="$(arg map_directory)"/>
+    <arg name="map_relative_dir" value="$(arg map_relative_dir)"/>
+    <arg name="state_dir" value="$(arg state_dir)"/>
+    <arg name="log_dir" value="$(arg log_dir)"/>
+    <arg name="scheduler_config" value="$(arg scheduler_config)"/>
+  </include>
+</launch>

@@ -1,0 +1,42 @@
+<launch>
+    <!-- 电梯服务节点：全部接口统一走 map 服务（步骤1 查梯 / 步骤2 申请 / 步骤3 控制 / 释放） -->
+    <node name="elevator_server" pkg="elevator_control" type="elevator_server.py" output="screen">
+        <!-- ========== map 服务（唯一后端） ========== -->
+        <!-- map 服务基础地址：步骤1/2/3、realtimeStatus、complete 全部走此地址 -->
+        <!-- 注：https://cloud.dev.pkpm.cn/modelDevices/... 为浏览器前端页面地址，不是 API， -->
+        <!--     实际接口统一挂在 /bimserver/map/v3 前缀下 -->
+        <param name="map_base_url" value="https://cloud.dev.pkpm.cn/bimserver/map/v3"/>
+
+        <!-- ========== OAuth2 鉴权（实测 2026-08-27 服务端强制要求，不带 token 全部接口 401） ========== -->
+        <!-- 采用方式一：直接填 request_token（浏览器 F12 复制 Authorization: Bearer 后面那串，约 12h 有效） -->
+        <!-- 粘贴步骤1复制的 token，不要带 Bearer 前缀（节点代码会自动拼） -->
+        <param name="request_token" value="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1laWRlbnRpZmllciI6IjNlMTFjMTYzLWRjY2UtNDVlOS05YmUwLTNiMmM2Y2IyNTgyNSIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL25hbWUiOiJwaGlsMSIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL2dpdmVubmFtZSI6IueOi-aWh-i_nCIsImh0dHA6Ly9zY2hlbWFzLnhtbHNvYXAub3JnL3dzLzIwMDUvMDUvaWRlbnRpdHkvY2xhaW1zL2VtYWlsYWRkcmVzcyI6Ijk3NTc1MjU2OEBxcS5jb20iLCJwaG9uZV9udW1iZXIiOiIxNTY4MTk1MDAyNiIsIlJvbGVJbmZvIjoiW3tcIklkXCI6XCJmNjkwMTUwNS0yYjFhLTRlMzgtYjcxZC00YTllYzgyYjQ4YTNcIixcIkRhdGFTY29wZVwiOjB9XSIsImh0dHA6Ly9zY2hlbWFzLm1pY3Jvc29mdC5jb20vd3MvMjAwOC8wNi9pZGVudGl0eS9jbGFpbXMvcm9sZSI6IiIsIm5iZiI6MTc4NzUzMjQ0MywiZXhwIjoxNzkyNzE2NDQzLCJpc3MiOiJodHRwczovL2NjbmV0Y29yZS5jb20iLCJhdWQiOiJodHRwczovL2NjbmV0Y29yZS5jb20ifQ.M2qvOoZFssofGYlupQt9hItbH8EwQIXRIZLoAr8-hAw"/>
+
+        <!-- 方式二禁用：留空即不启用 OAuth 自动换取 -->
+        <param name="oauth_client_id" value=""/>
+        <param name="oauth_client_secret" value=""/>
+        <param name="oauth_token_url" value="https://cloud.dev.pkpm.cn/bimserver/auth/oauth/token"/>
+
+        <!-- ========== 设备与身份 ========== -->
+        <!-- 电梯编号（步骤1 的 deviceCode；留空则自动查询 project_id 下第一个空闲电梯） -->
+        <param name="device_name" value="BH026050539A"/>
+
+        <!-- 项目 ID（步骤1 自动查梯用，即浏览器前端地址中的 projectId） -->
+        <param name="project_id" value="232d2644-928b-67b4-8252-3a1b8a819ba2"/>
+
+        <!-- 机器人码（userDeviceCode，步骤2 申请 + 步骤3 控制时的占用者校验） -->
+        <param name="user_device_code" value="XM00013326072415543179801"/>
+
+        <!-- ========== 轮询 / 超时参数 ========== -->
+        <!-- 状态轮询间隔（秒，文档建议 1~2s） -->
+        <param name="poll_period_sec" value="1.5"/>
+
+        <!-- 步骤2 排队等待 APPLIED 超时（秒，默认 300） -->
+        <param name="apply_timeout_sec" value="300.0"/>
+
+        <!-- 步骤3 运行/到站等待超时（秒，默认 300） -->
+        <param name="travel_timeout_sec" value="300.0"/>
+    </node>
+
+    <node name="elevator_test_gui" pkg="elevator_control" type="test_client_gui.py" output="screen" />
+</launch>
