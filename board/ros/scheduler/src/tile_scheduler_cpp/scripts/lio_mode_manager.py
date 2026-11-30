@@ -120,7 +120,9 @@ class LioModeManager:
 
             required_service = "/lio/get_3dmap" if mode == "mapping" else "/lio/set_loc_map"
             try:
-                rospy.wait_for_service(required_service, timeout=15.0)
+                # WSL can spend longer resolving ROS packages on a mounted Windows workspace.
+                ready_timeout = 90.0 if rospy.get_param("/transcar/simulation", False) else 15.0
+                rospy.wait_for_service(required_service, timeout=ready_timeout)
             except (rospy.ROSException, rospy.ROSInterruptException) as exc:
                 self._stop_locked()
                 return False, "%s did not become ready: %s" % (mode, exc)

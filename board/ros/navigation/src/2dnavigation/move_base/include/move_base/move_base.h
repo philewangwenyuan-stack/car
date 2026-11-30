@@ -100,7 +100,6 @@ namespace move_base {
        * @return True if processing of the goal is done, false otherwise
        */
       bool executeCycle(geometry_msgs::PoseStamped& goal);
-      geometry_msgs::PoseStamped last_goal;
 
     private:
       /**

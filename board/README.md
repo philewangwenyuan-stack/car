@@ -38,7 +38,7 @@ bash scripts/build.sh --robot-only
 bash scripts/real_robot.sh
 ```
 
-板端持久化位置和验证流程见 [RK3588 部署](docs/RK3588_DEPLOYMENT.md)。旧目录迁移见 [工程迁移](docs/PROJECT_LAYOUT.md)。
+板端开机自启使用 `sudo bash scripts/install_autostart.sh` 注册。配置、日志和验证流程见 [RK3588 部署](docs/RK3588_DEPLOYMENT.md#开机自启)。旧目录迁移见 [工程迁移](docs/PROJECT_LAYOUT.md)。
 
 ## 检查
 

@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -eo pipefail
 transcar_root="$(cd "$(dirname "$0")/.." && pwd)"
+transcar_instance_dir="$transcar_root/ros/scheduler/temp/real"
+mkdir -p "$transcar_instance_dir"
+exec 9>>"$transcar_instance_dir/.real_robot.lock"
+if ! flock -n -E 75 9; then
+  echo 'The real robot stack already holds the launch lock, or the lock is unavailable.' >&2
+  exit 75
+fi
 transcar_nav_profile=current
 transcar_launch_args=()
 for transcar_arg in "$@"; do

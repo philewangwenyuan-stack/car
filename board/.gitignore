@@ -23,6 +23,7 @@ CMakeFiles/
 CMakeCache.txt
 /Testing/
 /ros/navigation/src/livox_ros_driver2/package.xml
+/ros/navigation/src/tu_dortmund_mpc/
 
 # Copy and Office temporary files
 __MACOSX/

@@ -8,8 +8,10 @@
 
 ## 编译与环境
 
-当前 ROS Noetic 工作区依赖 TU Dortmund 发布的插件。若板端尚未安装，先执行
-`sudo apt-get install ros-noetic-mpc-local-planner`。
+当前 ROS Noetic 工作区使用 TU Dortmund MPC。依赖可通过
+`sudo apt-get install ros-noetic-mpc-local-planner` 安装。`build.sh` 会拉取固定版本源码，
+在本工作区里与自带 TEB 一起编译。发布版二进制在这套工作区的 WSL 动态测试中首次求解时崩溃。
+离线构建可提前把固定版本归档放入 `.tools/downloads/`，文件名和 SHA-256 见 `scripts/prepare_mpc_source.sh`。
 
 ```bash
 bash scripts/build.sh --robot-only
@@ -108,7 +110,32 @@ bash scripts/real_robot.sh \
 地图目录需同时有 `loc_site_f1.pcd` 与 `plan_site_f1.pcd`。加载后通过 APP 或 RViz
 给定 `/initialpose`，等待本次定位成功，再执行导航任务。切换建图/定位由既有模式管理器完成。
 业务状态、地图和日志默认位于 `ros/scheduler/temp/real/`。已有部署的路径选择见 [目录迁移](PROJECT_LAYOUT.md)。
-未设置开机自动启动。
+
+## 开机自启
+
+在 RK3588 上完成实车构建后，从板端项目根目录注册 `transcar-robot.service`。
+先停掉同一 MQTT 身份的手动启动进程，并禁用对应的旧自启入口。服务使用运行 `sudo`
+的板端账号，可在命令末尾显式指定另一个具有项目访问权限的非 root 账号。
+
+```bash
+sudo bash scripts/install_autostart.sh
+systemctl is-enabled transcar-robot.service
+```
+
+注册后从下一次开机生效。服务在网络就绪后调用现有实车入口，启动雷达、调度和导航，LIO 以 `idle`
+等待 APP。异常退出后由 systemd 重启。手动启动与自启共用同一项目的实例锁。
+如 ROS 主控地址与默认部署不同，可在 `/etc/default/transcar-robot` 设置
+`TRANSCAR_ROS_MASTER_URI` 和 `TRANSCAR_ROS_IP`。
+
+```bash
+sudo systemctl start transcar-robot.service
+systemctl status transcar-robot.service
+journalctl -u transcar-robot.service -b
+sudo systemctl disable --now transcar-robot.service
+```
+
+以上命令依次用于立即启动、查看状态、查看本次开机的日志和停用。启用后实车服务会连接现场设备，
+请在允许接管时立即启动或重启板端。
 
 ## 验证入口与范围
 

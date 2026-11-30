@@ -27,9 +27,12 @@ set +u
 source /opt/ros/noetic/setup.bash
 set -u
 source "$root_dir/scripts/deps_env.sh"
-if [[ "${1:-}" != "--original-navigation" ]] && ! rospack find mpc_local_planner >/dev/null; then
-  echo 'Missing TU Dortmund mpc_local_planner. Install ros-noetic-mpc-local-planner before building current navigation.' >&2
-  exit 2
+if [[ "${1:-}" != "--original-navigation" ]]; then
+  if ! rospack find control_box_rst >/dev/null; then
+    echo 'Missing Corbo dependencies. Install ros-noetic-mpc-local-planner before building current navigation.' >&2
+    exit 2
+  fi
+  bash "$root_dir/scripts/prepare_mpc_source.sh"
 fi
 # The export omits the generated ROS1 manifest; do not run the vendor build.sh,
 # which deletes existing workspace output directories.

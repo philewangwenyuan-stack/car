@@ -592,16 +592,11 @@ namespace move_base {
       ROS_DEBUG_NAMED("move_base_plan_thread","Planning...");
 
       //run planner
+      planner_plan_->clear();
+      // The controller can request a fresh global plan to the same goal after
+      // an infeasible local solve. The start pose has changed in that case.
+      const bool gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_);
       {
-        bool gotPlan = false;
-        
-        if (last_goal != temp_goal)
-        {
-          planner_plan_->clear();
-          last_goal = temp_goal;
-          gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_);
-        }
-
         if(gotPlan){
           ROS_DEBUG_NAMED("move_base_plan_thread","Got Plan with %zu points!", planner_plan_->size());
           //pointer swap the plans under mutex (the controller will pull from latest_plan_)
@@ -645,13 +640,12 @@ namespace move_base {
           lock.unlock();
         }
 
-        //take the mutex for the next iteration
-      
-    }
-    lock.lock();
-      //setup sleep interface if needed
-      if(planner_frequency_ > 0){
-        ros::Duration sleep_time = (start_time + ros::Duration(1.0/planner_frequency_)) - ros::Time::now();
+      }
+      lock.lock();
+      // A failed one-shot plan should retry without spinning on the costmap.
+      if (planner_frequency_ > 0 || (!gotPlan && runPlanner_)) {
+        const double retry_period = planner_frequency_ > 0 ? 1.0 / planner_frequency_ : 0.2;
+        ros::Duration sleep_time = (start_time + ros::Duration(retry_period)) - ros::Time::now();
         if (sleep_time > ros::Duration(0.0)){
           wait_for_wake = true;
           timer = n.createTimer(sleep_time, &MoveBase::wakePlanner, this);
