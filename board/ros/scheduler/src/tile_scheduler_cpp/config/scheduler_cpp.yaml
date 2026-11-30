@@ -56,7 +56,7 @@ chassis_modbus_tcp_host: 192.168.6.6
 chassis_modbus_tcp_port: 502
 chassis_modbus_tcp_unit_id: 1
 chassis_modbus_tcp_timeout_ms: 200
-chassis_modbus_tcp_poll_hz: 5.0
+chassis_modbus_tcp_poll_hz: 20.0
 # Modbus TCP 原始帧独立日志；每次启动清空旧日志，运行期间追加 TX/RX 十六进制数据。
 chassis_modbus_raw_log_enabled: true
 chassis_modbus_raw_log_file: temp/logs/modbus_tcp.log

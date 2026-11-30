@@ -27,6 +27,7 @@
 #include <sensor_msgs/PointCloud2.h>
 #include <sensor_msgs/Joy.h>
 #include <std_srvs/Trigger.h>
+#include <std_srvs/SetBool.h>
 
 
 #include <tf/transform_datatypes.h>
@@ -213,6 +214,14 @@ int main(int argc, char** argv)
     bool elevatorActionOutstanding = false;
     bool elevatorActionAccepted = false;
     const double elevatorSpeedLimit = nhPrivate.param("elevator_speed_limit_mps", 0.10);
+    auto dockingMode = nh.serviceClient<std_srvs::SetBool>("/move_base/docking_mode");
+    const auto setDockingMode = [&](bool enabled) {
+        std_srvs::SetBool mode;
+        mode.request.data = enabled;
+        if (dockingMode.call(mode) && mode.response.success) return true;
+        ROS_WARN("Unable to set move_base docking mode to %d", enabled);
+        return false;
+    };
 
     const auto cancelElevatorGoal = [&]() {
         pendingElevatorGoal.reset();
@@ -221,6 +230,7 @@ int main(int argc, char** argv)
             elevatorClient->stopTrackingGoal();
             elevatorActionOutstanding = elevatorActionAccepted = false;
             receivedCmdVel = false;
+            setDockingMode(false);
         }
     };
 
@@ -330,6 +340,12 @@ int main(int argc, char** argv)
                 pendingElevatorGoal.reset();
                 ROS_WARN("In-elevator goal expired before MPC was ready");
             } else if (!handleMode && safetyStop == 0 && freshOdom && elevatorClient->isServerConnected()) {
+                if (!setDockingMode(true)) {
+                    pendingElevatorGoal.reset();
+                    receivedCmdVel = false;
+                    rate.sleep();
+                    continue;
+                }
                 move_base_msgs::MoveBaseGoal goal;
                 goal.target_pose = *pendingElevatorGoal;
                 pendingElevatorGoal.reset();
@@ -341,6 +357,7 @@ int main(int argc, char** argv)
                         const move_base_msgs::MoveBaseResultConstPtr&) {
                         elevatorActionOutstanding = elevatorActionAccepted = false;
                         receivedCmdVel = false;
+                        setDockingMode(false);
                         ROS_INFO_STREAM("In-elevator MPC action ended: " << state.toString());
                     },
                     [&]() {

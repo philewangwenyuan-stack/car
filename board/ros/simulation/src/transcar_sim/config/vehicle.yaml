@@ -1,17 +1,18 @@
 # Base origin: rear axle centre projected onto ground; x forward, y left, z up.
-# Verified dimensions: supplied by owner 2026-11-12; all other geometry provisional.
+# Body and lidar mounting measured by tape on 2026-11-30; wheelbase is approximate.
+# Rear track and wheel radius retain the 2026-11-12 measurements.
 vehicle:
   wheelbase: 1.2
   rear_track: 0.8
   wheel_radius: 0.25
-  front_overhang: 0.45
-  rear_overhang: 0.45 # provisional
-  body_width: 1.2 # provisional, includes wheel/body envelope
+  front_overhang: 0.37 # front edge 1.57 m minus approximate wheelbase 1.20 m
+  rear_overhang: 0.65
+  body_width: 1.11
   body_height: 0.65 # provisional
   mass: 180.0 # provisional kg
   max_steering: 0.8 # provisional rad, existing scheduler limit
-  lidar_x: 1.65 # measured wheelbase + measured front overhang
-  lidar_z: 0.20 # provisional, owner's estimate
+  lidar_x: 1.54
+  lidar_z: 0.247 # lidar frame origin; bottom mounting plane is at 0.20 m
   lidar_hfov: 180.0 # provisional front visibility, not MID360S factory FoV
   lidar_gpu:
     horizontal_samples: 192
@@ -20,6 +21,6 @@ vehicle:
     scans_per_message: 2
   gravity: 9.7946 # existing LIO configuration
   provenance:
-    measured: [wheelbase, rear_track, wheel_radius, front_overhang]
-    derived: [lidar_x]
-    provisional: [rear_overhang, body_width, body_height, mass, max_steering, lidar_z, lidar_hfov]
+    measured: [wheelbase, rear_track, wheel_radius, rear_overhang, body_width, lidar_x, lidar_z]
+    derived: [front_overhang]
+    provisional: [body_height, mass, max_steering, lidar_hfov]

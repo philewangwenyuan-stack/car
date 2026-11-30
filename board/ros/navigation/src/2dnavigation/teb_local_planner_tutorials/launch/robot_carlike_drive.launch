@@ -9,8 +9,10 @@
   - rviz view
  -->
 <launch>
-  <arg name="controller_frequency" default="5.0"/>
+  <arg name="controller_frequency" default="20.0"/>
   <arg name="local_planner" default="mpc_local_planner/MpcLocalPlannerROS"/>
+  <arg name="carlike_maneuvers" default="false"/>
+  <arg name="maneuver_use_sim_wheels" default="false"/>
 
         <!--  ************** Global Parameters ***************  -->
         <!-- /use_sim_time is owned by the unified runtime launcher. -->
@@ -21,6 +23,8 @@
 
 		<param name="controller_frequency" type="double" value="$(arg controller_frequency)" />
         <param name="base_local_planner" value="$(arg local_planner)" />
+        <param name="carlike_maneuvers" type="bool" value="$(eval arg('carlike_maneuvers') and arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')" />
+        <param name="maneuver_use_sim_wheels" type="bool" value="$(arg maneuver_use_sim_wheels)" />
         <param name="controller_patience" value="15.0" />
         <param name="recovery_behavior_enabled" value="false" />
         <!-- The carlike planner emits front-wheel steering angle in angular.z. -->
@@ -35,7 +39,8 @@
                   file="$(find teb_local_planner_tutorials)/cfg/carlike/mpc_local_planner_params.yaml" command="load"/>
 
 		<param name="base_global_planner" value="hybrid_astar_planner/PosePlanner" />
-        <param name="PosePlanner/min_turning_radius" value="1.22" />
+        <!-- 轴距 1.20 m 时，1.40 m 半径对应约 0.71 rad 的前轮转角，为 MPC 留出转向余量。 -->
+        <param name="PosePlanner/min_turning_radius" value="1.40" />
         <remap from="~PosePlanner/plan" to="/move_base/GlobalPlanner/plan" />
 		<param name="planner_frequency" value="0.0" />
 		<param name="planner_patience" value="5.0" />

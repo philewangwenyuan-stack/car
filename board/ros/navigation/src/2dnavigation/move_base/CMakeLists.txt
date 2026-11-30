@@ -19,6 +19,7 @@ find_package(catkin REQUIRED
         roscpp
         rospy
         rotate_recovery
+        sensor_msgs
         std_srvs
         tf2_geometry_msgs
         tf2_ros
@@ -43,6 +44,7 @@ catkin_package(
         move_base_msgs
         nav_msgs
         roscpp
+        sensor_msgs
 )
 
 include_directories(

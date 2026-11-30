@@ -78,7 +78,7 @@ try:
     start('master', ['roscore', '-p', '11323'])
     import rosgraph
     import yaml
-    wait(rosgraph.is_master_online, 20)
+    wait(rosgraph.is_master_online, 60)
     scheduler_config = root / 'ros/simulation/src/transcar_sim/config/local_scheduler.yaml'
     offline_config = yaml.safe_load(scheduler_config.read_text(encoding="utf-8"))
     offline_config.update(mqtt_username='', mqtt_password='')
@@ -225,7 +225,7 @@ try:
         return (len(paths), len(truth), len(planner_commands), len(chassis_commands),
                 len(joints), poses[-1], truth[-1])
 
-    def finish_tracking(start, x, y, heading):
+    def finish_tracking(name, start, x, y, heading):
         if start is None:
             return {}
         path_idx, truth_idx, planner_idx, command_idx, joint_idx, estimated_start, truth_start = start
@@ -254,8 +254,7 @@ try:
             if length_sq > 1e-10:
                 segments.append((ax, ay, sx, sy, length_sq))
 
-        def cross_track(pose):
-            px, py = truth_to_map(pose)
+        def cross_track(px, py):
             errors = []
             for ax, ay, sx, sy, length_sq in segments:
                 fraction = min(1, max(0, ((px - ax) * sx + (py - ay) * sy) / length_sq))
@@ -265,13 +264,36 @@ try:
         def p95(values):
             return sorted(values)[math.ceil(len(values) * 0.95) - 1] if values else None
 
-        moving = []
-        for previous, current in zip(samples, samples[1:]):
+        def moving_command_periods(messages):
+            return [tb - ta for (ta, a), (tb, b) in zip(messages, messages[1:])
+                    if tb > ta and abs(a.linear.x) > 0.025 and abs(b.linear.x) > 0.025]
+
+        planner_periods = moving_command_periods(commands)
+        chassis_periods = moving_command_periods(applied)
+        trace = []
+        previous = truth_start
+        for current in samples:
             dt = (current.header.stamp - previous.header.stamp).to_sec()
             a, b = previous.pose.pose.position, current.pose.pose.position
-            if dt > 0 and math.hypot(b.x - a.x, b.y - a.y) > 0.025 * dt:
-                moving.append(current)
-        errors = [cross_track(msg.pose.pose) for msg in moving] if segments else []
+            moving = dt > 0 and math.hypot(b.x - a.x, b.y - a.y) > 0.025 * dt
+            pose = current.pose.pose
+            px, py = truth_to_map(pose)
+            trace.append({
+                "time_s": (current.header.stamp - truth_start.header.stamp).to_sec(),
+                "x": px, "y": py, "yaw_rad": math.remainder(yaw_of(pose) + angle, 2 * math.pi),
+                "cross_track_m": cross_track(px, py) if segments else None, "moving": moving,
+            })
+            previous = current
+        (logs / (name + '_trajectory.json')).write_text(json.dumps({
+            "frame": path.header.frame_id,
+            "path_reference": "first global plan of this leg",
+            "truth_alignment": "initial map-to-Gazebo pose of each leg",
+            "start": {"x": p_est.position.x, "y": p_est.position.y, "yaw_rad": yaw_of(p_est)},
+            "goal": {"x": x, "y": y, "yaw_rad": heading},
+            "global_path_xy": vertices, "ground_truth": trace,
+        }), encoding="utf-8")
+        errors = [sample["cross_track_m"] for sample in trace[1:]
+                  if sample["moving"] and sample["cross_track_m"] is not None]
         rates = [abs(b.angular.z - a.angular.z) / (tb - ta)
                  for (ta, a), (tb, b) in zip(commands, commands[1:])
                  if tb - ta > 0.02 and abs(a.linear.x) > 0.025 and abs(b.linear.x) > 0.025]
@@ -285,8 +307,7 @@ try:
                     abs(velocities.get("rear_right_joint", 0)) > 0.1):
                 if "steering_joint" in velocities:
                     actual_steering_rates.append(abs(velocities["steering_joint"]))
-        final_pose = truth[-1].pose.pose
-        final_x, final_y = truth_to_map(final_pose)
+        final_sample = trace[-1]
         return {
             "tracking_samples": len(errors),
             "truth_alignment": "initial map-to-Gazebo pose of each leg",
@@ -295,11 +316,15 @@ try:
             "estimated_final_error_m": math.hypot(poses[-1].pose.pose.position.x - x,
                                                    poses[-1].pose.pose.position.y - y),
             "estimated_final_yaw_error_deg": math.degrees(abs(math.remainder(yaw() - heading, 2*math.pi))),
-            "truth_final_error_m": math.hypot(final_x - x, final_y - y),
-            "truth_final_yaw_error_deg": math.degrees(abs(math.remainder(yaw_of(final_pose) + angle - heading, 2*math.pi))),
+            "truth_final_error_m": math.hypot(final_sample["x"] - x, final_sample["y"] - y),
+            "truth_final_yaw_error_deg": math.degrees(abs(math.remainder(final_sample["yaw_rad"] - heading, 2*math.pi))),
             "steering_command_rate_p95_rad_s": p95(rates),
             "actual_steering_rate_p95_rad_s": p95(actual_steering_rates),
             "steering_sign_changes": sum(a != b for a, b in zip(turn_signs, turn_signs[1:])),
+            "mpc_moving_command_hz": len(planner_periods) / sum(planner_periods) if planner_periods else None,
+            "mpc_moving_period_p95_ms": p95([1000 * dt for dt in planner_periods]),
+            "chassis_moving_command_hz": len(chassis_periods) / sum(chassis_periods) if chassis_periods else None,
+            "chassis_moving_period_p95_ms": p95([1000 * dt for dt in chassis_periods]),
             "chassis_max_speed_mps": max((abs(msg.linear.x) for _, msg in applied), default=0),
         }
     def mark_trial(name, x, y, heading):
@@ -307,7 +332,7 @@ try:
         return (name, start, x, y, heading) if start else None
 
     def trial_metrics(trial):
-        return finish_tracking(*trial[1:]) if trial else {}
+        return finish_tracking(*trial) if trial else {}
 
     def pose_error(x,y,heading):
         p=poses[-1].pose.pose.position
@@ -413,7 +438,8 @@ finally:
     if idle_client: idle_client.close()
     for handle in handles:
         handle.close()
-    local_text=(logs/'local.log').read_text(errors='replace')
+    local_log = logs / 'local.log'
+    local_text = local_log.read_text(errors='replace') if local_log.exists() else ''
     scheduler_escalated=bool(__import__('re').search(r'tile_scheduler_cpp[^\n]*escalating',local_text))
     record('shutdown', seconds=time.monotonic()-shutdown_started, scheduler_escalated=scheduler_escalated)
     assert not scheduler_escalated, 'scheduler did not stop on SIGINT'

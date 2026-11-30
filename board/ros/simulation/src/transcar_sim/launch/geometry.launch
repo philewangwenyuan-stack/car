@@ -1,1 +1,1 @@
-<launch><rosparam command="load" file="$(find transcar_sim)/config/vehicle.yaml"/><node pkg="tf2_ros" type="static_transform_publisher" name="sensor_to_base" args="-1.65 0 -0.2 0 0 0 base_laser_link base_link"/></launch>
+<launch><rosparam command="load" file="$(find transcar_sim)/config/vehicle.yaml"/><node pkg="tf2_ros" type="static_transform_publisher" name="sensor_to_base" args="-1.54 0 -0.247 0 0 0 base_laser_link base_link"/></launch>

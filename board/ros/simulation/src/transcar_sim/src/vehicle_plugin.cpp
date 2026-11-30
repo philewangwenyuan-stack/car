@@ -26,7 +26,7 @@ class TranscarVehicle : public ModelPlugin {
   ros::Publisher joints, lidar, imu, truth;
   std::unique_ptr<ros::AsyncSpinner> spinner;
   std::mutex mutex;
-  double v=0, delta=0, radius=.25, track=.8, wheelbase=1.2, lx=1.65, lz=.2, hfov=M_PI;
+  double v=0, delta=0, radius=.25, track=.8, wheelbase=1.2, lx=1.54, lz=.247, hfov=M_PI;
   double last=0, scanStart=-1, lastImu=-1, lastState=-1;
   bool parking_brake = false;
   ros::WallTime received;
@@ -102,6 +102,8 @@ class TranscarVehicle : public ModelPlugin {
       prevVelocity=velocity;lastImu=t;
     }
     if (ray && imuDue) {
+      const std::string own_collision_prefix = model->GetName() + "::";
+      const std::string scoped_collision_prefix = "::" + own_collision_prefix;
       if(scanStart<0){scanStart=t;scan.header.stamp=stamp;scan.header.frame_id="base_laser_link";scan.timebase=stamp.toNSec();}
       for(unsigned i=0;i<48;++i){
         double phase=sequence++;
@@ -110,7 +112,9 @@ class TranscarVehicle : public ModelPlugin {
         ignition::math::Vector3d dir(std::cos(el)*std::cos(az),std::cos(el)*std::sin(az),std::sin(el));
         auto worlddir=rot.RotateVector(dir);ray->SetPoints(origin+worlddir*.02,origin+worlddir*60.);
         double distance;std::string entity;ray->GetIntersection(distance,entity);distance+=.02;
-        if(entity.empty()||distance<.3||distance>=60)continue;
+        if (entity.empty() || distance < .3 || distance >= 60 ||
+            entity.compare(0, own_collision_prefix.size(), own_collision_prefix) == 0 ||
+            entity.find(scoped_collision_prefix) != std::string::npos) continue;
         // Do not raycast a single instantaneous cloud and fabricate per-point times.
         livox_ros_driver2::CustomPoint point;point.offset_time=static_cast<uint32_t>((t-scanStart)*1e9);
         point.x=dir.X()*distance;point.y=dir.Y()*distance;point.z=dir.Z()*distance;

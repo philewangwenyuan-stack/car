@@ -10,7 +10,7 @@ chassis_modbus_tcp_host: 192.168.6.6
 chassis_modbus_tcp_port: 502
 chassis_modbus_tcp_unit_id: 1
 chassis_modbus_tcp_timeout_ms: 200
-chassis_modbus_tcp_poll_hz: 5.0
+chassis_modbus_tcp_poll_hz: 20.0
 chassis_modbus_raw_log_enabled: true
 chassis_modbus_raw_log_file: temp/logs/modbus_tcp.log
 chassis_modbus_command_timeout_sec: 1.0

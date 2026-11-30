@@ -30,10 +30,10 @@
     <node pkg="local_planner" type="local_planner_test" name="localPlanner" output="log" required="true">
       <!-- 预录路径文件所在目录 -->
       <param name="pathFolder" type="string" value="$(find local_planner)/paths" />
-      <!-- 车辆长度，用于碰撞检测，单位：米 -->
-      <param name="vehicleLength" type="double" value="2.5" />
+      <!-- CMU 以 base_link 为中心使用矩形。前缘为 1.57 m，居中包络长为 3.14 m。 -->
+      <param name="vehicleLength" type="double" value="3.14" />
       <!-- 车辆宽度，用于碰撞检测，单位：米 -->
-      <param name="vehicleWidth" type="double" value="1.2" />
+      <param name="vehicleWidth" type="double" value="1.11" />
       <!-- 传感器X方向偏移（见上方arg说明） -->
       <param name="sensorOffsetX" value="$(arg sensorOffsetX)" />
       <!-- 传感器Y方向偏移（见上方arg说明） -->
@@ -169,6 +169,8 @@
   </group>
 
   <node pkg="local_planner" type="controller_test" name="controller" output="log" required="true">
+    <!-- 主循环 100 Hz，每 5 次发布一次底盘指令，即 20 Hz。 -->
+    <param name="pubSkipNum" type="int" value="4"/>
     <param name="mpc_elevator_navigation" value="$(arg mpc_elevator_navigation)" type="bool"/>
     <param name="elevator_speed_limit_mps" value="0.10" type="double"/>
     <!-- 静态出梯时间，单位：秒 -->

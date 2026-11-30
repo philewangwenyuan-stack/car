@@ -1,5 +1,5 @@
 # TU Dortmund MPC 实车与仿真共用配置，由 robot_carlike_drive.launch 加载到 move_base 私有命名空间。
-# 实车控制频率默认 5 Hz（周期 0.20 s）。grid/dt_ref 单独定义预测网格的时间步长。
+# 实车与仿真的控制频率默认 20 Hz（周期 0.05 s）。grid/dt_ref 单独定义预测网格的时间步长。
 # m/s 速度上限在输出到 PLC 前还受任务 /max_speed 限制。进出梯动作另受
 # local_planner.launch 中 /controller/elevator_speed_limit_mps（0.10 m/s）限制。
 # 进出梯限速在底盘指令转发层生效，MPC 仍按本文件的速度边界求解。
@@ -26,7 +26,7 @@ MpcLocalPlannerROS:
   footprint_model:
     type: polygon  # 以多边形表示车体外缘。
     # 顶点单位为 m，坐标相对 base_link，+Y 向左，按车体外缘依次排列。
-    vertices: [[1.65, -0.6], [-0.45, -0.6], [-0.45, 0.6], [1.65, 0.6]]
+    vertices: [[1.57, -0.555], [-0.65, -0.555], [-0.65, 0.555], [1.57, 0.555]]
     is_footprint_dynamic: false  # 固定碰撞复核所用的代价地图轮廓，禁用每周期读取轮廓更新。
 
   # 避障距离与求解后的轨迹碰撞复核。
@@ -82,7 +82,7 @@ MpcLocalPlannerROS:
     type: ipopt  # 非线性优化求解器。
     ipopt:
       iterations: 60     # 单次 Ipopt 求解的最大迭代次数。
-      max_cpu_time: 0.14  # 单次求解的 CPU 时间预算（s），控制周期的实际耗时另计。
+      max_cpu_time: 0.04  # Ipopt 单次求解的 CPU 时间预算（s），控制周期还包含其他处理开销。
       ipopt_numeric_options:
         tol: 0.0001  # Ipopt 数值收敛容差。该值用于求解器的优化误差判定。
       ipopt_string_options:

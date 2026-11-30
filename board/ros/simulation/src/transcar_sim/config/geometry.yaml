@@ -2,21 +2,21 @@ cmu:
   localPlanner:
     sensorOffsetX: 0.0
     sensorOffsetY: 0.0
-    vehicleLength: 3.3
-    vehicleWidth: 1.2
+    vehicleLength: 3.14
+    vehicleWidth: 1.11
 move_base:
   MpcLocalPlannerROS:
     footprint_model:
       type: polygon
       vertices: &id001
-      - - 1.65
-        - -0.6
-      - - -0.45
-        - -0.6
-      - - -0.45
-        - 0.6
-      - - 1.65
-        - 0.6
+      - - 1.57
+        - -0.555
+      - - -0.65
+        - -0.555
+      - - -0.65
+        - 0.555
+      - - 1.57
+        - 0.555
     robot:
       simple_car:
         wheelbase: 1.2

@@ -43,6 +43,8 @@
 #include <boost/thread.hpp>
 
 #include <geometry_msgs/Twist.h>
+#include <nav_core/maneuver_planner.h>
+#include <tf2/utils.h>
 
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
@@ -62,6 +64,15 @@ namespace move_base {
     as_ = new MoveBaseActionServer(ros::NodeHandle(), "move_base", [this](auto& goal){ executeCb(goal); }, false);
 
     ros::NodeHandle private_nh("~");
+    private_nh.param("carlike_maneuvers", carlike_maneuvers_, false);
+    if (carlike_maneuvers_) {
+      ros::NodeHandle nh;
+      maneuver_odom_sub_ = nh.subscribe("/odom", 1, &MoveBase::maneuverOdometry, this);
+      private_nh.param("maneuver_use_sim_wheels", maneuver_use_sim_wheels_, false);
+      if (maneuver_use_sim_wheels_) {
+        maneuver_wheels_sub_ = nh.subscribe("/sim/joint_states", 1, &MoveBase::maneuverSimWheels, this);
+      }
+    }
     ros::NodeHandle nh;
 
     // recovery_trigger_ = PLANNING_R;  // 禁用自动恢复触发
@@ -153,6 +164,7 @@ namespace move_base {
 
     //advertise a service for clearing the costmaps
     clear_costmaps_srv_ = private_nh.advertiseService("clear_costmaps", &MoveBase::clearCostmapsService, this);
+    docking_mode_srv_ = private_nh.advertiseService("docking_mode", &MoveBase::dockingMode, this);
 
     //if we shutdown our costmaps when we're deactivated... we'll do that now
     if(shutdown_costmaps_){
@@ -473,7 +485,8 @@ namespace move_base {
     tc_.reset();
   }
 
-  bool MoveBase::makePlan(const geometry_msgs::PoseStamped& goal, std::vector<geometry_msgs::PoseStamped>& plan){
+  bool MoveBase::makePlan(const geometry_msgs::PoseStamped& goal, std::vector<geometry_msgs::PoseStamped>& plan,
+                          bool prefer_maneuver, bool docking){
     // ROS_WARN("makePlan is called.\n");
     boost::unique_lock<costmap_2d::Costmap2D::mutex_t> lock(*(planner_costmap_ros_->getCostmap()->getMutex()));
 
@@ -494,6 +507,14 @@ namespace move_base {
     }
 
     const geometry_msgs::PoseStamped& start = global_pose;
+    if (docking) {
+      auto* maneuver = dynamic_cast<nav_core::ManeuverPlanner*>(planner_.get());
+      if (maneuver) return maneuver->makeDockingPlan(start, goal, plan) && !plan.empty();
+    }
+    if (prefer_maneuver) {
+      auto* maneuver = dynamic_cast<nav_core::ManeuverPlanner*>(planner_.get());
+      return maneuver && maneuver->makeManeuverPlan(start, goal, plan) && !plan.empty();
+    }
 
       //if the planner fails or returns a zero length plan, planning failed
       if(!planner_->makePlan(start, goal, plan) || plan.empty()){
@@ -511,6 +532,127 @@ namespace move_base {
     cmd_vel.linear.y = 0.0;
     cmd_vel.angular.z = 0.0;
     vel_pub_.publish(cmd_vel);
+  }
+
+  bool MoveBase::dockingMode(std_srvs::SetBool::Request& req, std_srvs::SetBool::Response& res) {
+    boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+    docking_requested_ = carlike_maneuvers_ && req.data;
+    res.success = true;
+    return true;
+  }
+
+  void MoveBase::maneuverOdometry(const nav_msgs::Odometry::ConstPtr& msg) {
+    boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
+    maneuver_odom_ = *msg;
+    if (!maneuver_use_sim_wheels_) {
+      const auto& velocity = msg->twist.twist;
+      updateManeuverStationary(msg->header.stamp,
+          std::hypot(velocity.linear.x, velocity.linear.y) < 0.02 && std::abs(velocity.angular.z) < 0.05);
+    }
+  }
+
+  void MoveBase::maneuverSimWheels(const sensor_msgs::JointState::ConstPtr& msg) {
+    const auto wheelStopped = [&msg](const char* joint) {
+      const auto item = std::find(msg->name.begin(), msg->name.end(), joint);
+      if (item == msg->name.end()) return false;
+      const auto index = static_cast<std::size_t>(item - msg->name.begin());
+      return index < msg->velocity.size() && std::abs(msg->velocity[index]) * 0.25 < 0.02;
+    };
+    boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
+    updateManeuverStationary(msg->header.stamp, wheelStopped("rear_left_joint") && wheelStopped("rear_right_joint"));
+  }
+
+  void MoveBase::updateManeuverStationary(const ros::Time& stamp, bool stationary) {
+    const auto gap = stamp - maneuver_feedback_stamp_;
+    if (stationary) {
+      if (maneuver_stationary_since_.isZero() || gap > ros::Duration(0.25) || gap < ros::Duration(0.0)) {
+        maneuver_stationary_since_ = stamp;
+      }
+    } else {
+      maneuver_stationary_since_ = ros::Time();
+    }
+    maneuver_feedback_stamp_ = stamp;
+  }
+
+  bool MoveBase::maneuverStopped(const ros::Time& since) {
+    boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
+    const auto age = ros::Time::now() - maneuver_feedback_stamp_;
+    return !since.isZero() && !maneuver_stationary_since_.isZero() &&
+           maneuver_feedback_stamp_ >= std::max(since, maneuver_stationary_since_) + ros::Duration(0.30) &&
+           age >= ros::Duration(0.0) && age <= ros::Duration(0.25);
+  }
+
+  bool MoveBase::maneuverSweepClear(const geometry_msgs::Twist& command) {
+    {
+      boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
+      const auto age = ros::Time::now() - maneuver_odom_.header.stamp;
+      if (maneuver_odom_.header.stamp.isZero() || age < ros::Duration(0.0) || age > ros::Duration(0.25)) return false;
+    }
+    geometry_msgs::PoseStamped local_pose;
+    if (!controller_costmap_ros_->getRobotPose(local_pose)) return false;
+    auto& grid = *controller_costmap_ros_->getCostmap();
+    const auto& footprint = controller_costmap_ros_->getRobotFootprint();
+    if (footprint.size() < 3) return false;
+    double x = local_pose.pose.position.x, y = local_pose.pose.position.y;
+    double yaw = tf2::getYaw(local_pose.pose.orientation);
+    const double step = std::copysign(0.02, command.linear.x);
+    const double dyaw = step * std::tan(command.angular.z) / 1.20;
+    std::vector<geometry_msgs::Point> oriented;
+    std::vector<costmap_2d::MapLocation> polygon, cells;
+    for (unsigned i = 0; i <= 8; ++i) {
+      costmap_2d::transformFootprint(x, y, yaw, footprint, oriented);
+      polygon.clear();
+      cells.clear();
+      for (const auto& p : oriented) {
+        costmap_2d::MapLocation cell;
+        if (!grid.worldToMap(p.x, p.y, cell.x, cell.y)) return false;
+        polygon.push_back(cell);
+      }
+      grid.convexFillCells(polygon, cells);
+      for (const auto& cell : cells) {
+        if (grid.getCost(cell.x, cell.y) >= costmap_2d::INSCRIBED_INFLATED_OBSTACLE) return false;
+      }
+      x += step * std::cos(yaw + dyaw / 2.0);
+      y += step * std::sin(yaw + dyaw / 2.0);
+      yaw += dyaw;
+    }
+    return true;
+  }
+
+  bool MoveBase::setManeuverSegment(std::size_t start) {
+    const auto& plan = *controller_plan_;
+    segment_start_ = start;
+    segment_direction_ = 0;
+    segment_end_ = plan.size() - 1;
+    for (std::size_t i = start; i + 1 < plan.size(); ++i) {
+      const auto& pose = plan[i].pose;
+      const auto& next = plan[i + 1].pose.position;
+      const double yaw = tf2::getYaw(pose.orientation);
+      const double along = (next.x - pose.position.x) * std::cos(yaw) +
+                           (next.y - pose.position.y) * std::sin(yaw);
+      if (std::abs(along) < 1e-6) continue;
+      const int direction = along > 0.0 ? 1 : -1;
+      if (segment_direction_ != 0 && direction != segment_direction_) {
+        segment_end_ = i;
+        break;
+      }
+      segment_direction_ = direction;
+    }
+    if (docking_goal_ && segment_end_ + 1 < plan.size()) return false;
+    maneuver_active_ = !docking_goal_ &&
+        (maneuver_active_ || segment_direction_ < 0 || segment_end_ + 1 < plan.size());
+    maneuver_stop_since_ = ros::Time();
+    maneuver_endpoint_retry_ = false;
+    auto* directional = dynamic_cast<nav_core::ManeuverController*>(tc_.get());
+    if (directional) {
+      if (!directional->setManeuverDirection((maneuver_active_ || docking_goal_) ? segment_direction_ : 0,
+                                             segment_end_ + 1 < plan.size())) return false;
+    } else if (maneuver_active_) {
+      ROS_ERROR("The local planner does not support constrained maneuver directions");
+      return false;
+    }
+    if (maneuver_active_) ROS_INFO("Maneuver segment: direction=%d, poses=%zu", segment_direction_, segment_end_ - start + 1);
+    return tc_->setPlan({plan.begin() + start, plan.begin() + segment_end_ + 1});
   }
 
   bool MoveBase::isQuaternionValid(const geometry_msgs::Quaternion& q){
@@ -588,6 +730,9 @@ namespace move_base {
 
       //time to plan! get a copy of the goal and unlock the mutex
       geometry_msgs::PoseStamped temp_goal = planner_goal_;
+      const bool prefer_maneuver = prefer_maneuver_;
+      const bool docking = docking_goal_;
+      const unsigned plan_epoch = plan_epoch_;
       lock.unlock();
       ROS_DEBUG_NAMED("move_base_plan_thread","Planning...");
 
@@ -595,7 +740,7 @@ namespace move_base {
       planner_plan_->clear();
       // The controller can request a fresh global plan to the same goal after
       // an infeasible local solve. The start pose has changed in that case.
-      const bool gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_);
+      const bool gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_, prefer_maneuver, docking);
       {
         if(gotPlan){
           ROS_DEBUG_NAMED("move_base_plan_thread","Got Plan with %zu points!", planner_plan_->size());
@@ -603,6 +748,7 @@ namespace move_base {
           std::vector<geometry_msgs::PoseStamped>* temp_plan = planner_plan_;
 
           lock.lock();
+          if (plan_epoch != plan_epoch_) continue;
           planner_plan_ = latest_plan_;
           latest_plan_ = temp_plan;
           last_valid_plan_ = ros::Time::now();
@@ -627,6 +773,7 @@ namespace move_base {
           //issue #496: we stop planning when one of the conditions is true, but if max_planning_retries_
           //is negative (the default), it is just ignored and we have the same behavior as ever
           lock.lock();
+          if (plan_epoch != plan_epoch_) continue;
           planning_retries_++;
           if(runPlanner_ &&
             (ros::Time::now() > attempt_end || planning_retries_ > uint32_t(max_planning_retries_))){
@@ -668,6 +815,13 @@ namespace move_base {
     //we have a goal so start the planner
     boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
     planner_goal_ = goal;
+    docking_goal_ = docking_requested_;
+    if (docking_goal_) ROS_INFO("Docking goal: adaptive gear changes inhibited");
+    ++plan_epoch_;
+    new_global_plan_ = false;
+    prefer_maneuver_ = false;
+    maneuver_active_ = false;
+    maneuver_progress_time_ = ros::Time();
     runPlanner_ = true;
     planner_cond_.notify_one();
     lock.unlock();
@@ -716,6 +870,13 @@ namespace move_base {
           //we have a new goal so make sure the planner is awake
           lock.lock();
           planner_goal_ = goal;
+          docking_goal_ = docking_requested_;
+          if (docking_goal_) ROS_INFO("Docking goal: adaptive gear changes inhibited");
+          ++plan_epoch_;
+          new_global_plan_ = false;
+          prefer_maneuver_ = false;
+          maneuver_active_ = false;
+          maneuver_progress_time_ = ros::Time();
           runPlanner_ = true;
           planner_cond_.notify_one();
           lock.unlock();
@@ -754,6 +915,11 @@ namespace move_base {
         //we have a new goal so make sure the planner is awake
         lock.lock();
         planner_goal_ = goal;
+        ++plan_epoch_;
+        new_global_plan_ = false;
+        prefer_maneuver_ = false;
+        maneuver_active_ = false;
+        maneuver_progress_time_ = ros::Time();
         runPlanner_ = true;
         planner_cond_.notify_one();
         lock.unlock();
@@ -813,7 +979,7 @@ namespace move_base {
 
     //update feedback to correspond to our curent position
     geometry_msgs::PoseStamped global_pose;
-    getRobotPose(global_pose, planner_costmap_ros_);
+    const bool pose_valid = getRobotPose(global_pose, planner_costmap_ros_);
     const geometry_msgs::PoseStamped& current_position = global_pose;
 
     //push the feedback out
@@ -833,7 +999,7 @@ namespace move_base {
     }
 
     //check that the observation buffers for the costmap are current, we don't want to drive blind
-    if(!controller_costmap_ros_->isCurrent()){
+    if((carlike_maneuvers_ && !pose_valid) || !controller_costmap_ros_->isCurrent()){
       ROS_WARN("[%s]:Sensor data is out of date, we're not going to allow commanding of the base for safety",ros::this_node::getName().c_str());
       publishZeroVelocity();
       return false;
@@ -855,7 +1021,11 @@ namespace move_base {
       lock.unlock();
       ROS_DEBUG_NAMED("move_base","pointers swapped!");
 
-      if(!tc_->setPlan(*controller_plan_)){
+      maneuver_active_ = false;
+      const bool accepted = carlike_maneuvers_ && !controller_plan_->empty()
+          ? setManeuverSegment(0) : tc_->setPlan(*controller_plan_);
+      maneuver_needs_stop_ = maneuver_active_;
+      if(!accepted){
         //ABORT and SHUTDOWN COSTMAPS
         ROS_ERROR("Failed to pass global plan to the controller, aborting.");
         resetState();
@@ -876,6 +1046,25 @@ namespace move_base {
 
     //the move_base state machine, handles the control logic for navigation
     switch(state_){
+      case STOPPING_FOR_MANEUVER: {
+        publishZeroVelocity();
+        const auto now = ros::Time::now();
+        if (maneuverStopped(maneuver_stop_since_)) {
+          boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+          ROS_INFO("Forward tracking stalled; requesting a collision-checked maneuver from standstill");
+          prefer_maneuver_ = true;
+          last_valid_plan_ = now;
+          planning_retries_ = 0;
+          state_ = PLANNING;
+          runPlanner_ = true;
+          planner_cond_.notify_one();
+        } else if (now - maneuver_stop_since_ > ros::Duration(3.0)) {
+          resetState();
+          as_->setAborted(move_base_msgs::MoveBaseResult(), "Stationary feedback required for maneuver planning.");
+          return true;
+        }
+        break;
+      }
       //if we are in a planning state, then we'll attempt to make a plan
       case PLANNING:
         {
@@ -889,9 +1078,74 @@ namespace move_base {
       //if we're controlling, we'll attempt to find valid velocity commands
       case CONTROLLING:
         ROS_DEBUG_NAMED("move_base","In controlling state.");
+        if (carlike_maneuvers_ &&
+            (maneuver_progress_time_.isZero() || distance(current_position, maneuver_progress_pose_) > 0.10)) {
+          maneuver_progress_pose_ = current_position;
+          maneuver_progress_time_ = ros::Time::now();
+        }
+        if (maneuver_needs_stop_) {
+          const auto now = ros::Time::now();
+          publishZeroVelocity();
+          if (maneuver_stop_since_.isZero()) maneuver_stop_since_ = now;
+          if (maneuverStopped(maneuver_stop_since_)) {
+            maneuver_needs_stop_ = false;
+            maneuver_stop_since_ = ros::Time();
+            last_valid_control_ = now;
+          } else if (now - maneuver_stop_since_ > ros::Duration(3.0)) {
+            resetState();
+            as_->setAborted(move_base_msgs::MoveBaseResult(), "Fresh stationary feedback required before maneuver.");
+            return true;
+          }
+          return false;
+        }
 
         //check to see if we've reached our goal
         if(tc_->isGoalReached()){
+          if (maneuver_active_) {
+            const auto now = ros::Time::now();
+            publishZeroVelocity();
+            if (maneuver_stop_since_.isZero()) maneuver_stop_since_ = now;
+            if (!maneuverStopped(maneuver_stop_since_)) {
+              if (now - maneuver_stop_since_ > ros::Duration(3.0)) {
+                resetState();
+                as_->setAborted(move_base_msgs::MoveBaseResult(), "Fresh stationary feedback required at maneuver endpoint.");
+                return true;
+              }
+              return false;
+            }
+            const auto& target = (*controller_plan_)[segment_end_];
+            const double yaw_error = std::remainder(tf2::getYaw(target.pose.orientation) -
+                tf2::getYaw(current_position.pose.orientation), 2.0 * M_PI);
+            const double position_error = distance(current_position, target);
+            const bool intermediate = segment_end_ + 1 < controller_plan_->size();
+            if (position_error >= (intermediate ? 0.05 : 0.12) ||
+                std::abs(yaw_error) >= (intermediate ? 0.06 : 0.10)) {
+              ROS_WARN("Maneuver endpoint moved outside tolerance while stopping: %.3f m, %.3f rad",
+                       position_error, yaw_error);
+              if (!maneuver_endpoint_retry_) {
+                const auto& plan = *controller_plan_;
+                maneuver_endpoint_retry_ = true;
+                maneuver_stop_since_ = ros::Time();
+                last_valid_control_ = now;
+                maneuver_progress_time_ = now;
+                if (tc_->setPlan({plan.begin() + segment_start_, plan.begin() + segment_end_ + 1})) return false;
+              }
+              resetState();
+              as_->setAborted(move_base_msgs::MoveBaseResult(), "Maneuver drifted outside endpoint pose tolerance.");
+              return true;
+            }
+            if (segment_end_ + 1 < controller_plan_->size()) {
+              if (!setManeuverSegment(segment_end_)) {
+                resetState();
+                as_->setAborted(move_base_msgs::MoveBaseResult(), "Controller rejected the next maneuver segment.");
+                return true;
+              }
+              ROS_INFO("Maneuver switched direction after a confirmed stop");
+              last_valid_control_ = now;
+              maneuver_progress_time_ = now;
+              return false;
+            }
+          }
           ROS_DEBUG_NAMED("move_base","Goal reached!");
           resetState();
 
@@ -901,6 +1155,11 @@ namespace move_base {
           lock.unlock();
 
           as_->setSucceeded(move_base_msgs::MoveBaseResult(), "Goal reached.");
+          return true;
+        }
+        if (maneuver_active_ && ros::Time::now() - maneuver_progress_time_ > ros::Duration(12.0)) {
+          resetState();
+          as_->setAborted(move_base_msgs::MoveBaseResult(), "Maneuver made no position progress.");
           return true;
         }
 
@@ -917,12 +1176,24 @@ namespace move_base {
          const auto lock_started = ros::SteadyTime::now();
          boost::unique_lock<costmap_2d::Costmap2D::mutex_t> lock(*(controller_costmap_ros_->getCostmap()->getMutex()));
         const auto planner_started = ros::SteadyTime::now();
-        const bool valid_command = tc_->computeVelocityCommands(cmd_vel);
+        bool valid_command = tc_->computeVelocityCommands(cmd_vel);
         const double lock_sec = (planner_started - lock_started).toSec();
         const double planner_sec = (ros::SteadyTime::now() - planner_started).toSec();
         if (controller_frequency_ > 0.0 && lock_sec + planner_sec > 1.0 / controller_frequency_) {
           ROS_WARN_THROTTLE(2.0, "Slow navigation command: costmap_wait_ms=%.1f local_planner_ms=%.1f valid=%d",
                             lock_sec * 1000.0, planner_sec * 1000.0, valid_command);
+        }
+        if (valid_command && (maneuver_active_ || (carlike_maneuvers_ && docking_goal_))) {
+          valid_command = std::isfinite(cmd_vel.linear.x) && std::isfinite(cmd_vel.angular.z) &&
+                          std::abs(cmd_vel.angular.z) <= 0.80 &&
+                          segment_direction_ * cmd_vel.linear.x >= -0.001;
+          if (!valid_command) ROS_WARN_THROTTLE(1.0, "MPC command rejected by maneuver direction or steering limits");
+          cmd_vel.linear.x = segment_direction_ *
+              std::max(0.0, std::min(0.10, segment_direction_ * cmd_vel.linear.x));
+          if (std::abs(cmd_vel.linear.x) > 0.001 && valid_command && !maneuverSweepClear(cmd_vel)) {
+            valid_command = false;
+            ROS_WARN_THROTTLE(1.0, "Maneuver held for stale odometry or an obstructed footprint");
+          }
         }
 
         if(valid_command){
@@ -945,7 +1216,15 @@ namespace move_base {
             state_ = CLEARING;
             // recovery_trigger_ = CONTROLLING_R;  // 禁用自动恢复触发
           }
-          else{
+          else if (!maneuver_active_) {
+            if (carlike_maneuvers_ && !docking_goal_ &&
+                ros::Time::now() - maneuver_progress_time_ > ros::Duration(5.0) &&
+                dynamic_cast<nav_core::ManeuverPlanner*>(planner_.get())) {
+              maneuver_stop_since_ = ros::Time::now();
+              state_ = STOPPING_FOR_MANEUVER;
+              publishZeroVelocity();
+              return false;
+            }
             //otherwise, if we can't find a valid control, we'll go back to planning
             last_valid_plan_ = ros::Time::now();
             planning_retries_ = 0;
@@ -957,6 +1236,8 @@ namespace move_base {
             runPlanner_ = true;
             planner_cond_.notify_one();
             lock.unlock();
+          } else {
+            publishZeroVelocity();
           }
         }
         }
@@ -1154,6 +1435,8 @@ namespace move_base {
     // Disable the planner thread
     boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
     runPlanner_ = false;
+    ++plan_epoch_;
+    new_global_plan_ = false;
     lock.unlock();
 
     // Reset statemachine

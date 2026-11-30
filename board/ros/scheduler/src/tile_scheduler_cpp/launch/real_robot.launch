@@ -19,10 +19,11 @@
   <!-- Field trial: positive TEB steering written as negative D806 turned the chassis right. -->
   <arg name="automatic_steering_sign" default="1"/>
   <arg name="motion_register_words" default="1"/>
-  <arg name="controller_frequency" default="5.0"/>
-  <arg name="base_to_laser_x" default="1.20"/>
+  <arg name="controller_frequency" default="20.0"/>
+  <arg name="carlike_maneuvers" default="false"/>
+  <arg name="base_to_laser_x" default="1.54"/>
   <arg name="base_to_laser_y" default="0.0"/>
-  <arg name="base_to_laser_z" default="0.0"/>
+  <arg name="base_to_laser_z" default="0.247"/>
   <arg name="base_to_laser_roll" default="0.0"/>
   <arg name="base_to_laser_pitch" default="0.0"/>
   <arg name="base_to_laser_yaw" default="0.0"/>
@@ -78,6 +79,7 @@
     <remap from="/speed" to="/max_speed"/>
     <include unless="$(arg original_navigation)" file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch">
       <arg name="controller_frequency" value="$(arg controller_frequency)"/>
+      <arg name="carlike_maneuvers" value="$(arg carlike_maneuvers)"/>
     </include>
     <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch">
       <arg name="mpc_elevator_navigation" value="true"/>

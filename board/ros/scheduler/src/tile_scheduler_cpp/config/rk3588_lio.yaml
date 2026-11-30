@@ -1,15 +1,15 @@
-# Rear-axle midpoint is base_link. Livox moved back 0.05 m and still faces forward.
-# y/z remain at the archived values; angles are radians, translation is metres.
-# Static TF in real_robot.launch reads the same values.
+# 2026-11-30 卷尺手测。base_link 是后轴中心的地面投影点。
+# 平移单位为 m，角度单位为 rad。安装底面离地 0.20 m，雷达坐标原点离地 0.247 m。
+# real_robot.sh 用本文件的相同外参启动静态 TF。旋转沿用原配置，待现场复测。
 lio:
   ros:
     world_frame: odom
     base_frame: base_link
     legacy_tf: false
   extrinsic:
-    base_to_laser_x: 1.20
+    base_to_laser_x: 1.54
     base_to_laser_y: 0.0
-    base_to_laser_z: 0.0
+    base_to_laser_z: 0.247
     base_to_laser_roll: 0.0
     base_to_laser_pitch: 0.0
     base_to_laser_yaw: 0.0

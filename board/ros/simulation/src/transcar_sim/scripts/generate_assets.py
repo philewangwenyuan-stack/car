@@ -6,13 +6,15 @@ import yaml
 root = Path(__file__).resolve().parents[1]
 v = yaml.safe_load((root/'config/vehicle.yaml').read_text())['vehicle']
 L,T,R = v['wheelbase'],v['rear_track'],v['wheel_radius']
-front,rear,width = L+v['front_overhang'],v['rear_overhang'],v['body_width']
+front,rear,width = round(L + v['front_overhang'], 6),v['rear_overhang'],v['body_width']
 def link(name, xyz, mass, shape, inertia):
     return f'''<link name="{name}"><pose>{xyz} 0 0 0</pose><inertial><mass>{mass}</mass><inertia><ixx>{inertia}</ixx><iyy>{inertia}</iyy><izz>{inertia}</izz></inertia></inertial><collision name="collision"><geometry>{shape}</geometry><surface><friction><ode><mu>1</mu><mu2>1</mu2></ode></friction></surface></collision><visual name="visual"><geometry>{shape}</geometry></visual></link>'''
-bodyshape=f'<box><size>{front+rear} {width} {v["body_height"]}</size></box>'
-body=link('body',f'{(front-rear)/2} 0 {R+v["body_height"]/2}',v['mass'],bodyshape,30)
+body_length = round(front + rear, 6)
+body_cx = round((front - rear) / 2, 6)
+bodyshape=f'<box><size>{body_length} {width} {v["body_height"]}</size></box>'
+body=link('body',f'{body_cx} 0 {R+v["body_height"]/2}',v['mass'],bodyshape,30)
 # Visual markers are illustrative, not additional measured geometry.
-body_cx,body_cz=(front-rear)/2,R+v['body_height']/2
+body_cz=R+v['body_height']/2
 def visual(name,x,y,z,geometry,color,yaw=0):
     return f'<visual name="{name}"><pose>{x-body_cx} {y} {z-body_cz} 0 0 {yaw}</pose><geometry>{geometry}</geometry><material><ambient>{color} 1</ambient><diffuse>{color} 1</diffuse></material></visual>'
 markers=visual('lidar_front',v['lidar_x'],0,v['lidar_z'],'<cylinder><radius>.045</radius><length>.06</length></cylinder>','0 0.9 0.9')

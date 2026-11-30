@@ -1,0 +1,205 @@
+--- a/mpc_local_planner/include/mpc_local_planner/controller.h
++++ b/mpc_local_planner/include/mpc_local_planner/controller.h
+@@ -102,6 +102,8 @@
+ 
+     // implements interface method
+     void reset() override;
++    bool setManeuverDirection(int direction);
++    void setManeuverLookahead(bool intermediate);
+ 
+  protected:
+     corbo::DiscretizationGridInterface::Ptr configureGrid(const ros::NodeHandle& nh);
+@@ -115,6 +117,10 @@
+                                         const std::vector<geometry_msgs::PoseStamped>& initial_plan, bool backward);
+ 
+     std::string _robot_type;
++    Eigen::Vector2d _normal_control_lower, _normal_control_upper;
++    int _maneuver_direction = 0;
++    Eigen::Matrix<bool, -1, 1> _configured_final_state;
++    bool _maneuver_lookahead = false;
+     corbo::DiscretizationGridInterface::Ptr _grid;
+     RobotDynamicsInterface::Ptr _dynamics;
+     corbo::NlpSolverInterface::Ptr _solver;
+--- a/mpc_local_planner/src/controller.cpp
++++ b/mpc_local_planner/src/controller.cpp
+@@ -169,7 +169,33 @@
+     corbo::StaticReference xref(xf);  // currently, we only support point-to-point transitions in ros
+     corbo::ZeroReference uref(_dynamics->getInputDimension());
+ 
+-    _ocp_successful = PredictiveController::step(x, xref, uref, corbo::Duration(dt), time, u_seq, x_seq, nullptr, nullptr, &_x_seq_init);
++    // A stopped car has zero steering influence in the linearization at v = 0.
++    // Seed the maneuver in its selected direction with curvature from the checked path.
++    corbo::StaticReference maneuver_seed;
++    if (_maneuver_direction != 0 && _grid->isEmpty())
++    {
++        double arc_length = 0.0;
++        for (std::size_t i = 1; i < initial_plan.size(); ++i) {
++            const auto& a = initial_plan[i - 1].pose.position;
++            const auto& b = initial_plan[i].pose.position;
++            arc_length += std::hypot(b.x - a.x, b.y - a.y);
++        }
++        const auto& car = static_cast<const SimpleCarModel&>(*_dynamics);
++        const double nominal_time = (_grid->getInitialN() - 1) * _grid->getInitialDt();
++        const double speed = _maneuver_direction * std::min(0.10, arc_length / nominal_time);
++        const double curvature = arc_length > 1e-6
++            ? normalize_theta(goal.theta() - start.theta()) / (_maneuver_direction * arc_length) : 0.0;
++        const double steer = std::max(_normal_control_lower[1],
++            std::min(_normal_control_upper[1], std::atan(car.getWheelbase() * curvature)));
++        maneuver_seed = corbo::StaticReference(Eigen::Vector2d(speed, steer));
++        _ocp_successful = PredictiveController::step(x, xref, uref, corbo::Duration(dt), time, u_seq, x_seq,
++                                                     nullptr, nullptr, &_x_seq_init, &maneuver_seed);
++    }
++    else
++    {
++        _ocp_successful = PredictiveController::step(x, xref, uref, corbo::Duration(dt), time, u_seq, x_seq,
++                                                     nullptr, nullptr, &_x_seq_init);
++    }
+     // publish results if desired
+     if (_publish_ocp_results) publishOptimalControlResult();  // TODO(roesmann): we could also pass time t from above
+     ROS_INFO_STREAM_COND(_print_cpu_time, "Cpu time: " << _statistics.step_time.toSec() * 1000.0 << " ms.");
+@@ -221,6 +247,39 @@
+ }
+ 
+ void Controller::reset() { PredictiveController::reset(); }
++
++bool Controller::setManeuverDirection(int direction)
++{
++    if (direction == _maneuver_direction) return true;
++    if (!_structured_ocp || _robot_type != "simple_car" || direction < -1 || direction > 1) return false;
++    auto lower = _normal_control_lower;
++    auto upper = _normal_control_upper;
++    if (direction > 0) {
++        lower[0] = 0.0;
++        upper[0] = std::min(upper[0], 0.10);
++    } else if (direction < 0) {
++        lower[0] = std::max(lower[0], -0.10);
++        upper[0] = 0.0;
++    }
++    _structured_ocp->setControlBounds(lower, upper);
++    _maneuver_direction = direction;
++    reset();
++    return true;
++}
++
++void Controller::setManeuverLookahead(bool intermediate)
++{
++    if (intermediate == _maneuver_lookahead || _configured_final_state.size() != 3) return;
++    auto* grid = dynamic_cast<FullDiscretizationGridBaseSE2*>(_grid.get());
++    if (!grid) return;
++    auto constraint = _configured_final_state;
++    // A moving lookahead point only constrains position. Actual shift stops and goals
++    // still use the configured terminal heading and are checked before releasing motion.
++    if (intermediate) constraint[2] = false;
++    grid->setXfFixed(constraint);
++    _maneuver_lookahead = intermediate;
++    reset();
++}
+ 
+ corbo::DiscretizationGridInterface::Ptr Controller::configureGrid(const ros::NodeHandle& nh)
+ {
+@@ -289,6 +348,7 @@
+         }
+         Eigen::Matrix<bool, -1, 1> xf_fixed_eigen(xf_fixed.size());  // we cannot use Eigen::Map as vector<bool> does not provide raw access
+         for (int i = 0; i < (int)xf_fixed.size(); ++i) xf_fixed_eigen[i] = xf_fixed[i];
++        _configured_final_state = xf_fixed_eigen;
+         grid->setXfFixed(xf_fixed_eigen);
+ 
+         bool warm_start = true;
+@@ -524,7 +584,9 @@
+         double max_steering_angle = 1.5;
+         nh.param("robot/simple_car/max_steering_angle", max_steering_angle, max_steering_angle);
+ 
+-        ocp->setControlBounds(Eigen::Vector2d(-max_vel_x_backwards, -max_steering_angle), Eigen::Vector2d(max_vel_x, max_steering_angle));
++        _normal_control_lower = Eigen::Vector2d(-max_vel_x_backwards, -max_steering_angle);
++        _normal_control_upper = Eigen::Vector2d(max_vel_x, max_steering_angle);
++        ocp->setControlBounds(_normal_control_lower, _normal_control_upper);
+     }
+     else if (_robot_type == "kinematic_bicycle_vel_input")
+     {
+--- a/mpc_local_planner/include/mpc_local_planner/mpc_local_planner_ros.h
++++ b/mpc_local_planner/include/mpc_local_planner/mpc_local_planner_ros.h
+@@ -31,6 +31,7 @@
+ #include <base_local_planner/odometry_helper_ros.h>
+ #include <mbf_costmap_core/costmap_controller.h>
+ #include <nav_core/base_local_planner.h>
++#include <nav_core/maneuver_planner.h>
+ 
+ // mpc_local_planner related classes
+ #include <mpc_local_planner/controller.h>
+@@ -74,7 +75,7 @@
+  * interfaces, so the teb_local_planner plugin can be used both in move_base and move_base_flex (MBF).
+  * @todo Escape behavior, more efficient obstacle handling
+  */
+-class MpcLocalPlannerROS : public nav_core::BaseLocalPlanner, public mbf_costmap_core::CostmapController
++class MpcLocalPlannerROS : public nav_core::BaseLocalPlanner, public mbf_costmap_core::CostmapController, public nav_core::ManeuverController
+ {
+     using PoseSE2                = teb_local_planner::PoseSE2;
+     using RobotFootprintModelPtr = teb_local_planner::RobotFootprintModelPtr;
+@@ -112,6 +113,7 @@
+      * @return True if the plan was updated successfully, false otherwise
+      */
+     bool setPlan(const std::vector<geometry_msgs::PoseStamped>& orig_global_plan);
++    bool setManeuverDirection(int direction, bool intermediate_stop) override;
+ 
+     /**
+      * @brief Given the current position, orientation, and velocity of the robot, compute velocity commands to send to the base
+@@ -366,6 +368,8 @@
+     corbo::TimeSeries::Ptr _x_seq = std::make_shared<corbo::TimeSeries>();
+     corbo::TimeSeries::Ptr _u_seq = std::make_shared<corbo::TimeSeries>();
+ 
++    int _maneuver_direction = 0;
++    bool _maneuver_intermediate_stop = false;
+     std::vector<geometry_msgs::PoseStamped> _global_plan;  //!< Store the current global plan
+ 
+     base_local_planner::OdometryHelperRos _odom_helper;  //!< Provides an interface to receive the current velocity from the robot
+--- a/mpc_local_planner/src/mpc_local_planner_ros.cpp
++++ b/mpc_local_planner/src/mpc_local_planner_ros.cpp
+@@ -192,6 +192,17 @@
+     }
+ }
+ 
++bool MpcLocalPlannerROS::setManeuverDirection(int direction, bool intermediate_stop)
++{
++    _maneuver_intermediate_stop = intermediate_stop;
++    if (direction == _maneuver_direction) return true;
++    if (!_controller.setManeuverDirection(direction)) return false;
++    if (_x_seq) _x_seq->clear();
++    if (_u_seq) _u_seq->clear();
++    _maneuver_direction = direction;
++    return true;
++}
++
+ bool MpcLocalPlannerROS::setPlan(const std::vector<geometry_msgs::PoseStamped>& orig_global_plan)
+ {
+     // check if plugin is initialized
+@@ -261,7 +272,10 @@
+     std::vector<geometry_msgs::PoseStamped> transformed_plan;
+     int goal_idx;
+     geometry_msgs::TransformStamped tf_plan_to_global;
+-    if (!transformGlobalPlan(*_tf, _global_plan, robot_pose, *_costmap, _global_frame, _params.max_global_plan_lookahead_dist, transformed_plan,
++    const double lookahead = _maneuver_direction != 0 && _params.max_global_plan_lookahead_dist > 0
++                                 ? std::min(0.60, _params.max_global_plan_lookahead_dist)
++                                 : _params.max_global_plan_lookahead_dist;
++    if (!transformGlobalPlan(*_tf, _global_plan, robot_pose, *_costmap, _global_frame, lookahead, transformed_plan,
+                              &goal_idx, &tf_plan_to_global))
+     {
+         ROS_WARN("Could not transform the global plan to the frame of the controller");
+@@ -278,7 +292,9 @@
+     double dx           = global_goal.pose.position.x - _robot_pose.x();
+     double dy           = global_goal.pose.position.y - _robot_pose.y();
+     double delta_orient = g2o::normalize_theta(tf2::getYaw(global_goal.pose.orientation) - _robot_pose.theta());
+-    if (std::abs(std::sqrt(dx * dx + dy * dy)) < _params.xy_goal_tolerance && std::abs(delta_orient) < _params.yaw_goal_tolerance)
++    const double xy_tolerance = _maneuver_intermediate_stop ? std::min(0.05, _params.xy_goal_tolerance) : _params.xy_goal_tolerance;
++    const double yaw_tolerance = _maneuver_intermediate_stop ? std::min(0.06, _params.yaw_goal_tolerance) : _params.yaw_goal_tolerance;
++    if (std::hypot(dx, dy) < xy_tolerance && std::abs(delta_orient) < yaw_tolerance)
+     {
+         _goal_reached = true;
+         return mbf_msgs::ExePathResult::SUCCESS;
+@@ -352,6 +368,7 @@
+     {
+         std::lock_guard<std::mutex> vp_lock(_via_point_mutex);
+         std::lock_guard<std::mutex> obst_lock(_custom_obst_mutex);
++        _controller.setManeuverLookahead(_maneuver_direction != 0 && goal_idx < int(_global_plan.size()) - 1);
+         success = _controller.step(transformed_plan, _robot_vel, dt, t, _u_seq, _x_seq);
+     }
+ 

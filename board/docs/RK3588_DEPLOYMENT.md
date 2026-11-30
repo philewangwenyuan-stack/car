@@ -48,13 +48,14 @@ ARM64 实车构建使用系统已有 GNU gold 链接器：默认 BFD 在 LIO/PCL
 只更新新工程的 `ros/navigation/src/livox_ros_driver2/config/MID360s_config.json`，不修改雷达固件 IP。
 MQTT 身份和底盘寄存器协议沿用本次导入包，配置内的认证信息不复制到本文。
 
-雷达外参集中在 `ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml`。
-`base_link` 定义在后轴中点，+X 朝向前单轮。Livox 后移 0.05 m 后，按现场估计设置
-`base_link -> base_laser_link` 为 x=+1.20、y=0、z=0、roll/pitch/yaw=0。
-点位的坐标表示后轴中点的目标位置，箭头表示停车时的车头朝向。
-y/z 沿用归档值，雷达内部 lidar/IMU 外参保留 Livox 配置。
-旧 `relocation.yaml` 中 `odom_robo.z=0.13` 是 IMU/robot 旧输出补偿，不直接作为雷达安装高度。
-不使用仿真中的 -1.65/0/-0.2 安装变换。
+2026-11-30 卷尺手测，轴距约 1.20 m，尺寸和外参待现场复测验收。`base_link` 是后轴中心的地面投影点，
++X 指向前单轮，+Y 向左，+Z 向上。车辆行驶参考点、导航目标点和 footprint 均使用这个原点。
+车体外缘为 X ∈ [−0.65, 1.57] m、Y ∈ [−0.555, 0.555] m，总长 2.22 m、总宽 1.11 m，几何中心 X = 0.46 m。
+
+雷达外参配置见 `ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml`。
+`base_link → base_laser_link` 平移为 (1.54, 0, 0.247) m，roll、pitch、yaw 沿用 0 rad。
+MID360 底部安装面离地 0.20 m。雷达坐标原点高度 0.247 m 用于静态 TF 与 Super-LIO 外参。
+旧标定下保存的进出梯点位，应在新标定下重新核对停车参考点。
 
 实车默认采用 `map → odom → base_link → base_laser_link`。
 
@@ -76,9 +77,11 @@ bash scripts/real_robot.sh
 启动会连接实际 PLC 和 MQTT，先确认现场允许接管，且没有其他使用同一 MQTT 身份的调度进程。
 视频推流需独立发布 `sensor_msgs/Image`，并在调度覆盖配置中设置 `srs_video_image_topic`。
 
-实车导航目标控制频率为 5 Hz，保留指令超时停车。可用 `controller_frequency:=10.0` 做对照。
-控制周期超预算时，`Slow navigation command` 会分别记录等代价地图锁的时间和局部规划器耗时，
-便于查清控制指令间隔超过 0.5 秒的原因。
+实车与仿真的 MPC 控制、底盘指令转发均以 20 Hz（50 ms 周期）为目标。实车 Modbus 底盘线程也按
+20 Hz 轮询，在有效运动期间每周期写入速度和转角并读取反馈。指令超时停车逻辑保持生效。
+验收时测量行驶期间的 `/cmd_control`、`/cmd_vel` 及 PLC 速度和转角写入周期。
+PLC 写入周期可用 `velocity_trace_*.csv` 中 `event=write` 的相邻 `wall_ns` 时间戳计算。
+`Slow navigation command` 分别记录代价地图锁等待时间和局部规划耗时，供排查超出 50 ms 预算的周期。
 实车默认按单字写入，自动前进 `+0.10 m/s` 对应 D804 `+10`。此前现场两次自动任务
 使用 D804 `-10` 时，车辆实际后退。后续试跑中，自动正转角写成 D806 负值时车体右转，
 因此实车默认也按原符号写自动转角。`automatic_speed_sign`、`automatic_steering_sign`

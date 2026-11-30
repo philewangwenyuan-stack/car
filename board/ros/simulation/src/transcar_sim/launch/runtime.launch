@@ -76,7 +76,10 @@
     </include>
     <group if="$(arg navigation)">
       <remap from="/speed" to="/max_speed"/>
-      <include file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch"/>
+      <include file="$(find teb_local_planner_tutorials)/launch/robot_carlike_drive.launch">
+        <arg name="carlike_maneuvers" value="$(eval arg('mode') == 'sim' and arg('offline'))"/>
+        <arg name="maneuver_use_sim_wheels" value="$(eval arg('mode') == 'sim' and arg('offline'))"/>
+      </include>
       <include file="$(find local_planner)/launch/local_planner.launch">
         <arg name="mpc_elevator_navigation" value="true"/>
       </include>

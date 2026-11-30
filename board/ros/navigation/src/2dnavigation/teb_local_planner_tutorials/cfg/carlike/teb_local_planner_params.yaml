@@ -25,14 +25,14 @@ TebLocalPlannerROS:
   footprint_model:
     type: polygon
     vertices:
-    - - 1.65
-      - -0.6
-    - - -0.45
-      - -0.6
-    - - -0.45
-      - 0.6
-    - - 1.65
-      - 0.6
+    - - 1.57
+      - -0.555
+    - - -0.65
+      - -0.555
+    - - -0.65
+      - 0.555
+    - - 1.57
+      - 0.555
   xy_goal_tolerance: 0.12
   yaw_goal_tolerance: 0.14
   free_goal_vel: false
