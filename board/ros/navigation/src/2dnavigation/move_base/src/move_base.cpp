@@ -68,9 +68,14 @@ namespace move_base {
     if (carlike_maneuvers_) {
       ros::NodeHandle nh;
       maneuver_odom_sub_ = nh.subscribe("/odom", 1, &MoveBase::maneuverOdometry, this);
-      private_nh.param("maneuver_use_sim_wheels", maneuver_use_sim_wheels_, false);
-      if (maneuver_use_sim_wheels_) {
-        maneuver_wheels_sub_ = nh.subscribe("/sim/joint_states", 1, &MoveBase::maneuverSimWheels, this);
+      std::string wheel_topic;
+      private_nh.param<std::string>("maneuver_wheel_topic", wheel_topic, "");
+      if (!wheel_topic.empty()) {
+        if (!nh.getParam("/vehicle/wheel_radius", maneuver_wheel_radius_) ||
+            !(std::isfinite(maneuver_wheel_radius_) && maneuver_wheel_radius_ > 0.0)) {
+          throw std::runtime_error("Wheel-based maneuver confirmation requires a positive /vehicle/wheel_radius");
+        }
+        maneuver_wheels_sub_ = nh.subscribe(wheel_topic, 1, &MoveBase::maneuverWheels, this);
       }
     }
     ros::NodeHandle nh;
@@ -544,19 +549,19 @@ namespace move_base {
   void MoveBase::maneuverOdometry(const nav_msgs::Odometry::ConstPtr& msg) {
     boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
     maneuver_odom_ = *msg;
-    if (!maneuver_use_sim_wheels_) {
+    if (!maneuver_wheels_sub_) {
       const auto& velocity = msg->twist.twist;
       updateManeuverStationary(msg->header.stamp,
           std::hypot(velocity.linear.x, velocity.linear.y) < 0.02 && std::abs(velocity.angular.z) < 0.05);
     }
   }
 
-  void MoveBase::maneuverSimWheels(const sensor_msgs::JointState::ConstPtr& msg) {
-    const auto wheelStopped = [&msg](const char* joint) {
+  void MoveBase::maneuverWheels(const sensor_msgs::JointState::ConstPtr& msg) {
+    const auto wheelStopped = [this, &msg](const char* joint) {
       const auto item = std::find(msg->name.begin(), msg->name.end(), joint);
       if (item == msg->name.end()) return false;
       const auto index = static_cast<std::size_t>(item - msg->name.begin());
-      return index < msg->velocity.size() && std::abs(msg->velocity[index]) * 0.25 < 0.02;
+      return index < msg->velocity.size() && std::abs(msg->velocity[index]) * maneuver_wheel_radius_ < 0.02;
     };
     boost::mutex::scoped_lock lock(maneuver_odom_mutex_);
     updateManeuverStationary(msg->header.stamp, wheelStopped("rear_left_joint") && wheelStopped("rear_right_joint"));

@@ -1,4 +1,5 @@
 <launch>
+  <arg name="required" default="false"/>
   <arg name="file_directory"/>
   <arg name="file_name"/>
   <arg name="map_topic_name" default="map"/>
@@ -8,7 +9,7 @@
   <arg name="neighbor_count" default="10"/>
   <arg name="resolution" default="0.1"/>
 
-  <node pkg="pcd2pgm" name="pcd2pgm" type="pcd2pgm" output="screen">
+  <node pkg="pcd2pgm" name="pcd2pgm" type="pcd2pgm" output="screen" required="$(arg required)">
     <param name="file_directory" value="$(arg file_directory)"/>
     <param name="file_name" value="$(arg file_name)"/>
     <param name="thre_z_min" value="$(arg min_height)"/>

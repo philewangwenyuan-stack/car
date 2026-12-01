@@ -14,7 +14,7 @@
   <arg name="mpc_solver" default="ipopt"/>
   <arg name="mpc_timing" default="false"/>
   <arg name="carlike_maneuvers" default="false"/>
-  <arg name="maneuver_use_sim_wheels" default="false"/>
+  <arg name="wheel_feedback_topic" default=""/>
 
         <!--  ************** Global Parameters ***************  -->
         <!-- /use_sim_time is owned by the unified runtime launcher. -->
@@ -26,7 +26,7 @@
 		<param name="controller_frequency" type="double" value="$(arg controller_frequency)" />
         <param name="base_local_planner" value="$(arg local_planner)" />
         <param name="carlike_maneuvers" type="bool" value="$(eval arg('carlike_maneuvers') and arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')" />
-        <param name="maneuver_use_sim_wheels" type="bool" value="$(arg maneuver_use_sim_wheels)" />
+        <param name="maneuver_wheel_topic" type="str" value="$(arg wheel_feedback_topic)" />
         <param name="controller_patience" value="15.0" />
         <param name="recovery_behavior_enabled" value="false" />
         <!-- The carlike planner emits front-wheel steering angle in angular.z. -->
@@ -40,6 +40,7 @@
         <rosparam if="$(eval arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')"
                   file="$(find teb_local_planner_tutorials)/cfg/carlike/mpc_local_planner_params.yaml" command="load"/>
         <param name="MpcLocalPlannerROS/solver/backend" value="$(arg mpc_solver)" type="str"/>
+        <param name="MpcLocalPlannerROS/solver/acados/joint_state_topic" value="$(arg wheel_feedback_topic)" type="str"/>
         <param name="MpcLocalPlannerROS/controller/print_cpu_time" value="$(arg mpc_timing)" type="bool"/>
 
 		<param name="base_global_planner" value="hybrid_astar_planner/PosePlanner" />

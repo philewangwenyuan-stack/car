@@ -15,6 +15,7 @@
 
 ```bash
 bash scripts/build.sh --robot-only
+bash scripts/build_acados.sh
 source scripts/env_real.sh
 rospack find super_lio
 rospack find mpc_local_planner
@@ -28,9 +29,11 @@ ARM64 实车构建使用系统已有 GNU gold 链接器：默认 BFD 在 LIO/PCL
 同一对象文件与依赖使用 gold 可正常完成链接。
 不要使用 Livox 厂家的 `build.sh`，其脚本会删除工作空间既有 build/devel/install。
 
+RK3588 可在 x86_64 构建主机生成求解器代码，再把 `.tools/acados-build-x86_64/model/generated` 复制到板端。执行板端构建时，用 `TRANSCAR_ACADOS_GENERATED` 指向复制后的目录。共享库由板端编译，默认启动前会检查库能否加载。
+
 ## 运输和电梯导航
 
-- 平时运输使用 Hybrid A* 全局规划和 `mpc_local_planner/MpcLocalPlannerROS` 局部跟踪。MPC 使用 1.2 m 轴距、后轴参考点、车辆多边形和代价地图碰撞检查。底盘接口继续接收 m/s 和前轮转角 rad。
+- 平时运输使用 `hybrid_astar_planner/PosePlanner` 全局规划和 `mpc_local_planner/MpcLocalPlannerROS` 局部跟踪。实车默认与已验证的离线仿真使用同一套 acados SQP-RTI、部分凝聚 HPIPM、20 Hz 及分段换向配置。MPC 使用 1.2 m 轴距、后轴参考点、车辆多边形和代价地图碰撞检查。底盘接口继续接收 m/s 和前轮转角 rad。
 - 自动电梯流程在门开启后向 `/in_elevator/goal` 派发进梯动作。配置了出梯点时，目标层定位就绪后复用同一动作入口。进出梯底盘速度限幅为 0.10 m/s。手动接管、停止和里程计中断会取消该动作。自动流程仍以位姿、朝向、有效轮速和稳定时间判定到点。未配置出梯点的旧项目继续走原有出梯流程。
 - 平台的 `navigation/in_elevator/goal` 独立操作需要显式自动模式、新鲜定位且无进行中的运输任务。这条独立指令由现场操作者确认门已完全开启，自动跨层任务则沿用调度的门联锁。
 - 普通目标入口和全局轨迹话题分别为 `/move_base_simple/goal` 和 `/move_base/GlobalPlanner/plan`。MPC 局部轨迹通过 `/move_base/MpcLocalPlannerROS/local_plan` 查看。
@@ -62,6 +65,7 @@ MID360 底部安装面离地 0.20 m。雷达坐标原点高度 0.247 m 用于静
 - Super-LIO 用 MID360 点云和 IMU 的 ESKF 状态同步发布 `/lio/odom` 和动态 `odom → base_link`。导航用的 `/odom` 转发同一份消息。调度位姿和平台历史轨迹经 TF 转到 `map`。
 - 固定地图模式下，实车入口发布静态单位变换 `map → odom`，并按标定发布静态 `base_link → base_laser_link`。切图或重定位可以重置 Super-LIO 状态，`odom` 可能跳变。时间参数为 `/use_sim_time=false`。
 - PLC 轮速融合默认关闭。确认 D834/D836 两路有符号轮速、量程和故障位后，可用 `lio_wheel_fusion_localization:=true` 启用。Super-LIO 仅在重定位模式融合 `/chassis/wheel_twist` 的纵向速度。调度按两个后轮反馈的平均值发布该观测，方差由 `lio_wheel_linear_variance` 配置，默认 0.04 (m/s)²。
+- 调度从相同的 PLC 反馈独立发布 `/chassis/navigation_wheels`。acados 取两个后轮的平均速度，`move_base` 要求双轮同时停稳才能换向。读数缺失、过期或 PLC 报相关故障时不能据此放行。D838 的定义尚待现场复核，控制器继续以上一周期舵角指令为基准。
 
 平台的普通地图目标默认使用 `frameId: "map"`。已经保存的进出梯点位应核对其坐标系，再用于跨层联调。`odom` 表示本次启动的局部里程计坐标，适用于在该坐标系内取得的短程目标。
 

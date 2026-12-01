@@ -15,6 +15,7 @@ find_package(catkin REQUIRED COMPONENTS
   tf2
   tf2_geometry_msgs
   tf2_ros
+  xmlrpcpp
 )
 find_package(OpenCV REQUIRED)
 find_package(Threads REQUIRED)
@@ -81,13 +82,14 @@ target_link_libraries(tile_scheduler_node
   Threads::Threads
 )
 
-catkin_install_python(PROGRAMS
-  scripts/initialize_lio_grid.py
-  scripts/lio_mode_manager.py
-  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-)
+add_executable(lio_mode_manager src/lio_mode_manager.cpp)
+target_link_libraries(lio_mode_manager ${catkin_LIBRARIES} Threads::Threads)
 
-install(TARGETS tile_scheduler_node
+add_executable(initialize_lio_grid src/initialize_lio_grid.cpp)
+add_dependencies(initialize_lio_grid ${catkin_EXPORTED_TARGETS})
+target_link_libraries(initialize_lio_grid ${catkin_LIBRARIES})
+
+install(TARGETS tile_scheduler_node lio_mode_manager initialize_lio_grid
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

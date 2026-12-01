@@ -28,6 +28,26 @@ if [[ "$transcar_nav_profile" == original ]]; then
     "${transcar_launch_args[@]}" original_navigation:=true
 fi
 set -- "${transcar_launch_args[@]}"
+transcar_mpc_solver=acados
+transcar_navigation=true
+for transcar_arg in "$@"; do
+  case "$transcar_arg" in
+    mpc_solver:=*) transcar_mpc_solver="${transcar_arg#mpc_solver:=}";;
+    navigation:=*) transcar_navigation="${transcar_arg#navigation:=}";;
+  esac
+done
+if [[ "${transcar_navigation,,}" != false && "$transcar_navigation" != 0 && "$transcar_mpc_solver" == acados ]]; then
+  /usr/bin/python3 - "$TRANSCAR_ACADOS_LIBRARY" <<'PY'
+import ctypes
+import sys
+
+try:
+    ctypes.CDLL(sys.argv[1], mode=ctypes.RTLD_LOCAL)
+except OSError as error:
+    raise SystemExit("Cannot load the real navigation acados backend. Build it with "
+                     "bash scripts/build_acados.sh on the target architecture. " + str(error))
+PY
+fi
 mkdir -p "$transcar_root/ros/scheduler/temp/real/"{state,logs,maps}
 # Take static TF from the same calibration YAML used on every LIO mode switch.
 transcar_calibration="$transcar_root/ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml"

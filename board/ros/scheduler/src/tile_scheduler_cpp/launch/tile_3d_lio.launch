@@ -1,4 +1,5 @@
 <launch>
+  <arg name="managed" default="false"/>
   <arg name="simulation" default="false"/>
   <arg name="base_link_tf" default="false"/>
   <arg name="wheel_fusion_enabled" default="false"/>
@@ -21,13 +22,14 @@
     <rosparam file="$(find super_lio)/config/livox_360.yaml" command="load" />
     <param name="/lio/map/save_map_dir" value="$(arg map_relative_dir)" />
     <param name="/lio/map/map_name" value="$(arg mapping_map_name)" />
-    <node pkg="super_lio" type="super_lio_node" name="super_lio_node" output="log" />
+    <node pkg="super_lio" type="super_lio_node" name="super_lio_node" output="log" required="$(arg managed)" />
     <include file="$(find cloud_to_occupancy_grid)/launch/mapper.launch">
       <arg name="config" value="$(arg realtime_grid_config)" />
       <arg name="cloud_topic" value="/lio/map_cloud" />
       <arg name="map_topic" value="$(arg map_topic)" />
       <arg name="reprojection_enabled" value="false" />
       <arg name="autosave" value="false" />
+      <arg name="required" value="$(arg managed)" />
     </include>
     <node if="$(arg rviz)" pkg="rviz" type="rviz" name="super_lio_rviz"
           args="-d $(find super_lio)/rviz/lio.rviz" />
@@ -38,7 +40,7 @@
     <rosparam file="$(find super_lio)/config/relocation.yaml" command="load" />
     <param name="/lio/map/save_map_dir" value="$(arg map_relative_dir)" />
     <param name="/lio/map/map_name" value="$(arg relocation_map_name)" />
-    <node pkg="super_lio" type="relocation_node" name="relocation_node" output="screen" />
+    <node pkg="super_lio" type="relocation_node" name="relocation_node" output="screen" required="$(arg managed)" />
     <node if="$(arg rviz)" pkg="rviz" type="rviz" name="super_lio_rviz"
           args="-d $(find super_lio)/rviz/relocation.rviz" />
   </group>
@@ -50,15 +52,18 @@
       <arg name="file_name" value="plan_$(arg binary_map_base_name)" />
       <arg name="map_topic_name" value="$(arg map_topic)" />
       <arg name="resolution" value="$(arg binary_map_resolution)" />
+      <arg name="required" value="$(arg managed)" />
     </include>
 
     <!-- The upstream pcd2pgm node is service-driven and does not load on startup. -->
     <node if="$(eval arg('mode') == 'relocation' and arg('auto_initialize_grid'))"
           pkg="tile_scheduler_cpp"
-          type="initialize_lio_grid.py"
+          type="initialize_lio_grid"
           name="initialize_lio_grid"
-          output="screen"
-          args="--map-path $(arg map_directory) --map-name $(arg binary_map_base_name)" />
+          output="screen">
+      <param name="map_path" value="$(arg map_directory)" type="str"/>
+      <param name="map_name" value="$(arg binary_map_base_name)" type="str"/>
+    </node>
   </group>
   <!-- Keep the legacy frames for simulation and the original navigation profile. -->
   <param name="/lio/ros/world_frame" value="map"/>

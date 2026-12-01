@@ -39,11 +39,20 @@
 
   <node if="$(arg start_3d_lio)"
         pkg="tile_scheduler_cpp"
-        type="lio_mode_manager.py"
+        type="lio_mode_manager"
         name="tile_lio_mode_manager"
         output="screen"
-        required="true"
-        args="--initial-mode $(arg lio_mode) --rviz $(arg lio_rviz) --binary-map $(arg lio_binary_map) --map-relative-dir $(arg lio_map_relative_dir) --relocation-map-name $(arg lio_map_name) --map-directory $(arg lio_map_dir) --binary-map-base-name $(arg lio_map_base_name) --binary-map-resolution $(arg lio_binary_map_resolution) --map-topic $(arg map_topic)" />
+        required="true">
+    <param name="initial_mode" value="$(arg lio_mode)" type="str"/>
+    <param name="rviz" value="$(arg lio_rviz)" type="bool"/>
+    <param name="binary_map" value="$(arg lio_binary_map)" type="bool"/>
+    <param name="map_relative_dir" value="$(arg lio_map_relative_dir)" type="str"/>
+    <param name="relocation_map_name" value="$(arg lio_map_name)" type="str"/>
+    <param name="map_directory" value="$(arg lio_map_dir)" type="str"/>
+    <param name="binary_map_base_name" value="$(arg lio_map_base_name)" type="str"/>
+    <param name="binary_map_resolution" value="$(arg lio_binary_map_resolution)" type="double"/>
+    <param name="map_topic" value="$(arg map_topic)" type="str"/>
+  </node>
 
   <node pkg="tile_scheduler_cpp"
         type="tile_scheduler_node"

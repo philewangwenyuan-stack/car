@@ -1,0 +1,29 @@
+--- a/mpc_local_planner/src/controller.cpp
++++ b/mpc_local_planner/src/controller.cpp
+@@ -397,21 +397,20 @@
+         }
+         if (!joints || joints->header.stamp.isZero() || std::abs((time-joints->header.stamp).toSec()) > 0.20)
+         {
+-            ROS_WARN_THROTTLE(1.0, "acados is waiting for fresh wheel and steering feedback");
++            ROS_WARN_THROTTLE(1.0, "acados is waiting for fresh rear-wheel feedback");
+             return false;
+         }
+         const auto index = [&joints](const char* name) {
+             return static_cast<std::size_t>(std::find(joints->name.begin(), joints->name.end(), name)-joints->name.begin());
+         };
+-        const auto left = index("rear_left_joint"), right = index("rear_right_joint"), steer = index("steering_joint");
+-        if (left >= joints->name.size() || right >= joints->name.size() || steer >= joints->name.size() ||
+-            left >= joints->velocity.size() || right >= joints->velocity.size() || steer >= joints->position.size())
++        const auto left = index("rear_left_joint"), right = index("rear_right_joint");
++        if (left >= joints->name.size() || right >= joints->name.size() ||
++            left >= joints->velocity.size() || right >= joints->velocity.size())
+         {
+-            ROS_ERROR_THROTTLE(1.0, "Invalid rear-wheel and steering JointState for acados");
++            ROS_ERROR_THROTTLE(1.0, "Invalid rear-wheel JointState for acados");
+             return false;
+         }
+         speed = 0.5 * _acados_wheel_radius * (joints->velocity[left] + joints->velocity[right]);
+-        if (!std::isfinite(joints->position[steer])) return false;
+     }
+     // The output is a position setpoint for a servo with its own dynamics.
+     // Rate-limit the requested angle around the previous setpoint; centering

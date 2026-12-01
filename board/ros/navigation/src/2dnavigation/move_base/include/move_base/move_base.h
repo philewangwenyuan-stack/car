@@ -164,7 +164,7 @@ namespace move_base {
       bool maneuverStopped(const ros::Time& since);
       bool maneuverSweepClear(const geometry_msgs::Twist& command);
       void maneuverOdometry(const nav_msgs::Odometry::ConstPtr& msg);
-      void maneuverSimWheels(const sensor_msgs::JointState::ConstPtr& msg);
+      void maneuverWheels(const sensor_msgs::JointState::ConstPtr& msg);
       void updateManeuverStationary(const ros::Time& stamp, bool stationary);
 
       void goalCB(const geometry_msgs::PoseStamped::ConstPtr& goal);
@@ -230,7 +230,7 @@ namespace move_base {
       bool docking_requested_{false};  // Protected by planner_mutex_.
       bool docking_goal_{false};
       ros::ServiceServer docking_mode_srv_;
-      bool maneuver_use_sim_wheels_{false};
+      double maneuver_wheel_radius_{0.0};
       bool prefer_maneuver_{false};  // Protected by planner_mutex_.
       unsigned plan_epoch_{0};  // Protected by planner_mutex_.
       bool maneuver_active_{false};

@@ -1,4 +1,5 @@
 <launch>
+  <arg name="required" default="false"/>
   <arg name="config" default="$(find cloud_to_occupancy_grid)/config/mid360.yaml"/>
   <arg name="cloud_topic" default="/lio/map_cloud"/>
   <arg name="map_topic" default="/map"/>
@@ -14,6 +15,7 @@
   <node pkg="cloud_to_occupancy_grid"
         type="cloud_to_occupancy_grid_node"
         name="cloud_to_occupancy_grid"
+        required="$(arg required)"
         output="screen">
     <param name="cloud_topic" value="$(arg cloud_topic)"/>
     <param name="map_topic" value="$(arg map_topic)"/>

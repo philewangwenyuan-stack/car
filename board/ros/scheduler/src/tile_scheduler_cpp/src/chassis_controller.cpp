@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <chrono>
 #include <geometry_msgs/TwistWithCovarianceStamped.h>
+#include <sensor_msgs/JointState.h>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -118,6 +119,10 @@ ChassisController::ChassisController(ros::NodeHandle& nh) {
   modbus_status_pub_ = nh.advertise<std_msgs::Int16MultiArray>("/tile_chassis/status_registers", 1);
   bool simulation = false;
   nh.param<bool>("simulation", simulation, false);
+  if (!simulation && modbus_enabled_ && nh.getParam("/vehicle/wheel_radius", navigation_wheel_radius_) &&
+      std::isfinite(navigation_wheel_radius_) && navigation_wheel_radius_ > 0.0) {
+    navigation_wheels_pub_ = nh.advertise<sensor_msgs::JointState>("/chassis/navigation_wheels", 5);
+  }
   if (!simulation && modbus_enabled_ && nh.param("lio_wheel_fusion_localization", false)) {
     nh.param("lio_wheel_linear_variance", lio_wheel_linear_variance_, lio_wheel_linear_variance_);
     if (std::isfinite(lio_wheel_linear_variance_) && lio_wheel_linear_variance_ > 0.0 &&
@@ -646,7 +651,7 @@ void ChassisController::workerLoop() {
         return offset >= 0 && static_cast<std::size_t>(offset) < status.size();
       };
       // D848-D852 contain the emergency, steering and drive-wheel fault flags.
-      if (wheel_twist_pub_ && !feedback_stamp.isZero() && statusAvailable(22) &&
+      if ((wheel_twist_pub_ || navigation_wheels_pub_) && !feedback_stamp.isZero() && statusAvailable(22) &&
           statusAvailable(left_wheel_speed_status_offset_) &&
           statusAvailable(right_wheel_speed_status_offset_) &&
           left_wheel_speed_status_offset_ != right_wheel_speed_status_offset_ &&
@@ -654,12 +659,21 @@ void ChassisController::workerLoop() {
                       [](uint16_t flag) { return flag == 0; })) {
         const double left = decodeSigned(statusValue(left_wheel_speed_status_offset_)) / speed_register_scale_;
         const double right = decodeSigned(statusValue(right_wheel_speed_status_offset_)) / speed_register_scale_;
-        geometry_msgs::TwistWithCovarianceStamped observation;
-        observation.header.stamp = feedback_stamp;
-        observation.header.frame_id = "base_link";
-        observation.twist.twist.linear.x = (left + right) * 0.5;
-        observation.twist.covariance[0] = lio_wheel_linear_variance_;
-        wheel_twist_pub_.publish(observation);
+        if (navigation_wheels_pub_) {
+          sensor_msgs::JointState wheels;
+          wheels.header.stamp = feedback_stamp;
+          wheels.name = {"rear_left_joint", "rear_right_joint"};
+          wheels.velocity = {left / navigation_wheel_radius_, right / navigation_wheel_radius_};
+          navigation_wheels_pub_.publish(wheels);
+        }
+        if (wheel_twist_pub_) {
+          geometry_msgs::TwistWithCovarianceStamped observation;
+          observation.header.stamp = feedback_stamp;
+          observation.header.frame_id = "base_link";
+          observation.twist.twist.linear.x = (left + right) * 0.5;
+          observation.twist.covariance[0] = lio_wheel_linear_variance_;
+          wheel_twist_pub_.publish(observation);
+        }
       }
       const auto wheelSpeed = [&](int offset) -> std::string {
         if (!statusAvailable(offset)) return "";

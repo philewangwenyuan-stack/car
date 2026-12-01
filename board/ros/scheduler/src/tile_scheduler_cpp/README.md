@@ -53,9 +53,11 @@ roslaunch tile_scheduler_cpp scheduler_cpp.launch lio_mode:=mapping
 roslaunch tile_scheduler_cpp scheduler_cpp.launch lio_mode:=relocation
 ```
 
-运行中通过现有 MQTT 模式接口切换时，`tile_lio_mode_manager` 会先停止当前
-Super-LIO 子进程，再启动另一个模式；`super_lio_node` 和 `relocation_node` 不会同时
-运行。旧 SL-Link 清图请求重新启动 Super-LIO 建图，并根据模式切换结果回复。
+运行中通过现有 MQTT 模式接口切换时，C++ 节点 `tile_lio_mode_manager` 串行管理
+建图与定位 launch。切换期间发布 `idle`，确认旧节点退出后才启动新模式。新模式的
+Super-LIO 和栅格服务就绪、点云与 IMU 由同一个 Livox 节点发布后，才发布目标模式。
+受管节点异常退出后回到 `idle`，可通过 `/tile_lio_mode_manager/get_status` 查看原因。
+旧 SL-Link 清图请求重新启动建图，并根据切换结果回复。
 
 Super-LIO 输入依赖 `/livox/lidar` 和 `/livox/imu`。第三方源码位于
 `src/3dLocAndMap`，TileCarrier 通过自己的 wrapper launch 接入，不修改 Super-LIO

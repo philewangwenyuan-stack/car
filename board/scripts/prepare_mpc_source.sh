@@ -9,6 +9,7 @@ transcar_archive="$transcar_downloads/mpc-local-planner-$transcar_revision.tar.g
 transcar_mpc="$transcar_board/ros/navigation/src/tu_dortmund_mpc"
 transcar_maneuver_patch="$transcar_board/scripts/patches/mpc-maneuver-direction.patch"
 transcar_acados_patch="$transcar_board/scripts/patches/mpc-acados-backend.patch"
+transcar_wheels_patch="$transcar_board/scripts/patches/mpc-acados-wheel-feedback.patch"
 
 apply_maneuver_patch() {
     local source_tree="$1"
@@ -24,12 +25,16 @@ apply_maneuver_patch() {
 
 apply_navigation_patches() {
   local source_tree="$1"
-  if patch --directory "$source_tree" -p1 --reverse --dry-run --force --silent <"$transcar_acados_patch" >/dev/null 2>&1; then
+  if patch --directory "$source_tree" -p1 --reverse --dry-run --force --silent <"$transcar_wheels_patch" >/dev/null 2>&1; then
     return
   fi
-  apply_maneuver_patch "$source_tree"
-  patch --directory "$source_tree" -p1 --forward --dry-run --batch --silent <"$transcar_acados_patch"
-  patch --directory "$source_tree" -p1 --forward --batch <"$transcar_acados_patch"
+  if ! patch --directory "$source_tree" -p1 --reverse --dry-run --force --silent <"$transcar_acados_patch" >/dev/null 2>&1; then
+    apply_maneuver_patch "$source_tree"
+    patch --directory "$source_tree" -p1 --forward --dry-run --batch --silent <"$transcar_acados_patch"
+    patch --directory "$source_tree" -p1 --forward --batch <"$transcar_acados_patch"
+  fi
+  patch --directory "$source_tree" -p1 --forward --dry-run --batch --silent <"$transcar_wheels_patch"
+  patch --directory "$source_tree" -p1 --forward --batch <"$transcar_wheels_patch"
 }
 
 if [[ -f "$transcar_mpc/.transcar_revision" ]] &&

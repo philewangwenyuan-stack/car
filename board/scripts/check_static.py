@@ -32,6 +32,11 @@ axes = ('x', 'y', 'z', 'roll', 'pitch', 'yaw')
 real_calibration = read_yaml(SCHEDULER / 'config/rk3588_lio.yaml')['lio']['extrinsic']
 real_launch = ET.parse(SCHEDULER / 'launch/real_robot.launch')
 assert float(real_launch.find("./arg[@name='controller_frequency']").get('default')) == 20.0
+assert real_launch.find("./arg[@name='mpc_solver']").get('default') == 'acados'
+assert real_launch.find("./arg[@name='carlike_maneuvers']").get('default') == 'true'
+assert float(real_launch.find("./arg[@name='wheel_radius']").get('default')) == v['wheel_radius']
+real_planner = real_launch.find("./group/include[@unless]/arg[@name='wheel_feedback_topic']")
+assert real_planner.get('value') == '/chassis/navigation_wheels'
 carlike_launch = ET.parse(carlike.parents[1] / 'launch/robot_carlike_drive.launch')
 assert float(carlike_launch.find("./arg[@name='controller_frequency']").get('default')) == 20.0
 assert read_yaml(SCHEDULER / 'config/scheduler_cpp.yaml')['chassis_modbus_tcp_poll_hz'] == 20.0

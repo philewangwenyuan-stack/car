@@ -12,6 +12,7 @@
   <exec_depend>message_runtime</exec_depend>
 
   <depend>libcurl4-openssl-dev</depend>
+  <depend>xmlrpcpp</depend>
 
   <build_depend>geometry_msgs</build_depend>
   <build_depend>nav_msgs</build_depend>
@@ -48,7 +49,6 @@
   <exec_depend>ffmpeg</exec_depend>
   <exec_depend>pcd2pgm</exec_depend>
   <exec_depend>roslaunch</exec_depend>
-  <exec_depend>rospy</exec_depend>
   <exec_depend>super_lio</exec_depend>
 
   <export />

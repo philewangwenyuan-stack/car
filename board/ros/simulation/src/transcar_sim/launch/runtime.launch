@@ -82,7 +82,7 @@
         <arg name="mpc_solver" value="$(arg mpc_solver)"/>
         <arg name="mpc_timing" value="$(arg mpc_timing)"/>
         <arg name="carlike_maneuvers" value="$(eval arg('mode') == 'sim' and arg('offline'))"/>
-        <arg name="maneuver_use_sim_wheels" value="$(eval arg('mode') == 'sim' and arg('offline'))"/>
+        <arg name="wheel_feedback_topic" value="$(eval '/sim/joint_states' if arg('mode') == 'sim' else '')"/>
       </include>
       <include file="$(find local_planner)/launch/local_planner.launch">
         <arg name="mpc_elevator_navigation" value="true"/>
@@ -90,7 +90,6 @@
       <rosparam command="load" file="$(find transcar_sim)/config/geometry.yaml"/>
       <group if="$(eval arg('mode') == 'sim')">
         <param name="/move_base/MpcLocalPlannerROS/solver/acados/odometry_twist_in_world" value="true" type="bool"/>
-        <param name="/move_base/MpcLocalPlannerROS/solver/acados/joint_state_topic" value="/sim/joint_states" type="str"/>
         <param name="/move_base/MpcLocalPlannerROS/robot/simple_car/max_vel_x" value="$(arg sim_max_forward_speed_mps)" type="double"/>
         <param name="/controller/max_forward_speed_mps" value="$(arg sim_max_forward_speed_mps)" type="double"/>
       </group>

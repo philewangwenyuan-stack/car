@@ -20,8 +20,9 @@
   <arg name="automatic_steering_sign" default="1"/>
   <arg name="motion_register_words" default="1"/>
   <arg name="controller_frequency" default="20.0"/>
-  <arg name="mpc_solver" default="ipopt"/>
-  <arg name="carlike_maneuvers" default="false"/>
+  <arg name="mpc_solver" default="acados"/>
+  <arg name="carlike_maneuvers" default="true"/>
+  <arg name="wheel_radius" default="0.25"/>
   <arg name="base_to_laser_x" default="1.54"/>
   <arg name="base_to_laser_y" default="0.0"/>
   <arg name="base_to_laser_z" default="0.247"/>
@@ -31,6 +32,7 @@
 
   <param name="/use_sim_time" value="false"/>
   <param name="/transcar/simulation" value="false"/>
+  <param unless="$(arg original_navigation)" name="/vehicle/wheel_radius" value="$(arg wheel_radius)" type="double"/>
   <param name="/transcar/calibration_file" type="str"
          value="$(eval '' if arg('original_navigation') else arg('calibration_file'))"/>
   <node unless="$(arg original_navigation)" pkg="tf2_ros" type="static_transform_publisher"
@@ -82,6 +84,7 @@
       <arg name="controller_frequency" value="$(arg controller_frequency)"/>
       <arg name="mpc_solver" value="$(arg mpc_solver)"/>
       <arg name="carlike_maneuvers" value="$(arg carlike_maneuvers)"/>
+      <arg name="wheel_feedback_topic" value="/chassis/navigation_wheels"/>
     </include>
     <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch">
       <arg name="mpc_elevator_navigation" value="true"/>

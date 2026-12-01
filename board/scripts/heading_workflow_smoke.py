@@ -431,6 +431,10 @@ try:
     idle_client.sendall(b'\xaa')  # deliberately incomplete SL-Link frame
     time.sleep(.3)
     record('sl_link_idle_partial_client_connected')
+    from std_srvs.srv import Trigger
+    status = rospy.ServiceProxy('/tile_lio_mode_manager/get_status', Trigger)()
+    assert status.success and status.message.startswith('relocation:'), status.message
+    record('lio_manager_confirms_relocation')
     record('overall', note='original APP protocol parser via ROS transport; no real tablet/cloud control sent')
 except Exception as exc:
     if active_trial:
@@ -444,7 +448,6 @@ finally:
     for process in reversed(processes):
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGINT)
-    for process in reversed(processes):
         try:
             process.wait(timeout=12)
         except subprocess.TimeoutExpired:
@@ -466,5 +469,8 @@ finally:
                    **({'nonzero_solver_status': sum(v[1] != '0' for v in values)}
                       if options.mpc_solver == 'acados' else {}))
     scheduler_escalated=bool(re.search(r'tile_scheduler_cpp[^\n]*escalating',local_text))
-    record('shutdown', seconds=time.monotonic()-shutdown_started, scheduler_escalated=scheduler_escalated)
+    lio_manager_escalated = bool(re.search(r'tile_lio_mode_manager[^\n]*escalating', local_text))
+    record('shutdown', seconds=time.monotonic()-shutdown_started, scheduler_escalated=scheduler_escalated,
+           lio_manager_escalated=lio_manager_escalated)
     assert not scheduler_escalated, 'scheduler did not stop on SIGINT'
+    assert not lio_manager_escalated, 'Super-LIO manager did not stop on SIGINT'

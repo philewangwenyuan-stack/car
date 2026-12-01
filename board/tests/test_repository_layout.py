@@ -43,7 +43,9 @@ class RepositoryLayoutTests(unittest.TestCase):
         self.assertIsNotNone(robot.find(".//node[@pkg='livox_ros_driver2']"))
         self.assertIsNotNone(robot.find(".//include[@file='$(find tile_scheduler_cpp)/launch/scheduler_cpp.launch']"))
         scheduler = ET.parse(launches / "scheduler_cpp.launch")
-        self.assertIsNotNone(scheduler.find(".//node[@type='lio_mode_manager.py']"))
+        self.assertIsNotNone(scheduler.find(".//node[@type='lio_mode_manager'][@name='tile_lio_mode_manager']"))
+        lio = ET.parse(launches / "tile_3d_lio.launch")
+        self.assertIsNotNone(lio.find(".//node[@type='initialize_lio_grid']"))
         for launch in (robot, scheduler):
             self.assertIsNone(launch.find(".//node[@pkg='slamware_ros_sdk']"))
 

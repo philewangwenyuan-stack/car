@@ -48,12 +48,13 @@ bash scripts/local_sim.sh --offline --headless --lidar-backend cpu --mpc-solver 
 
 ```bash
 bash scripts/build.sh --robot-only
+bash scripts/build_acados.sh
 bash scripts/real_robot.sh
 ```
 
 板端开机自启使用 `sudo bash scripts/install_autostart.sh` 注册。配置、日志和验证流程见 [RK3588 部署](docs/RK3588_DEPLOYMENT.md#开机自启)。旧目录迁移见 [工程迁移](docs/PROJECT_LAYOUT.md)。
 
-实车及自启仍默认使用 Ipopt。acados 库应在目标架构上构建。如果板端没有代码生成环境，可从构建主机复制生成的 `model/generated` 目录，并通过 `TRANSCAR_ACADOS_GENERATED` 指向它，再运行 `scripts/build_acados.sh`。实车切换参数为 `mpc_solver:=acados`。当前实车配置从 `/odom` 读取车体纵向速度，使用上一周期转角指令估计舵角。现场验收需确认舵角反馈和估计偏差、换向停稳和进出梯时的安全间距。
+实车及自启默认使用 acados、20 Hz 和车式分段换向。车体位姿由 Super-LIO 提供，MPC 速度反馈与换向停稳判定都使用 PLC 双后轮反馈。舵角指令变化率以上一周期指令为基准。acados 库应在目标架构上构建。如果板端没有代码生成环境，可从构建主机复制生成的 `model/generated` 目录，并通过 `TRANSCAR_ACADOS_GENERATED` 指向它，再运行 `scripts/build_acados.sh`。现场验收需确认双轮反馈、换向停稳和进出梯时的安全间距。
 
 ## 检查
 

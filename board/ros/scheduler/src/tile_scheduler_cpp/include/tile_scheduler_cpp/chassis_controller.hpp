@@ -53,6 +53,8 @@ private:
   ros::Publisher modbus_connected_pub_;
   ros::Publisher modbus_status_pub_;
   ros::Publisher wheel_twist_pub_;
+  ros::Publisher navigation_wheels_pub_;
+  double navigation_wheel_radius_{0.0};
   double lio_wheel_linear_variance_{0.04};
 
   VelocityTrace trace_;
