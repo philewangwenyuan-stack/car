@@ -8,6 +8,7 @@ transcar_downloads="$transcar_board/.tools/downloads"
 transcar_archive="$transcar_downloads/mpc-local-planner-$transcar_revision.tar.gz"
 transcar_mpc="$transcar_board/ros/navigation/src/tu_dortmund_mpc"
 transcar_maneuver_patch="$transcar_board/scripts/patches/mpc-maneuver-direction.patch"
+transcar_acados_patch="$transcar_board/scripts/patches/mpc-acados-backend.patch"
 
 apply_maneuver_patch() {
     local source_tree="$1"
@@ -21,9 +22,19 @@ apply_maneuver_patch() {
     patch --directory "$source_tree" -p1 --forward --batch <"$transcar_maneuver_patch"
 }
 
+apply_navigation_patches() {
+  local source_tree="$1"
+  if patch --directory "$source_tree" -p1 --reverse --dry-run --force --silent <"$transcar_acados_patch" >/dev/null 2>&1; then
+    return
+  fi
+  apply_maneuver_patch "$source_tree"
+  patch --directory "$source_tree" -p1 --forward --dry-run --batch --silent <"$transcar_acados_patch"
+  patch --directory "$source_tree" -p1 --forward --batch <"$transcar_acados_patch"
+}
+
 if [[ -f "$transcar_mpc/.transcar_revision" ]] &&
    [[ "$(cat "$transcar_mpc/.transcar_revision")" == "$transcar_revision" ]]; then
-  apply_maneuver_patch "$transcar_mpc"
+  apply_navigation_patches "$transcar_mpc"
   exit 0
 fi
 if [[ -e "$transcar_mpc" ]]; then
@@ -51,7 +62,7 @@ if [[ "$(grep -Fc "$transcar_constructor" "$transcar_ros_cpp")" != 1 ]]; then
   exit 2
 fi
 sed -i 's/line_end\.data()))/line_end.data()), 0.0)/' "$transcar_ros_cpp"
-apply_maneuver_patch "$transcar_stage/source"
+apply_navigation_patches "$transcar_stage/source"
 touch "$transcar_stage/source/mpc_local_planner_examples/CATKIN_IGNORE"
 printf '%s\n' "$transcar_revision" >"$transcar_stage/source/.transcar_revision"
 mv -T -- "$transcar_stage/source" "$transcar_mpc"

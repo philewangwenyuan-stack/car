@@ -18,6 +18,7 @@ p.add_argument('--headless', action='store_true')
 p.add_argument('--lidar-backend', choices=['gpu_ray', 'cpu'], default='gpu_ray',
                help='use cpu when the Gazebo server has no hardware OpenGL display')
 p.add_argument('--offline', action='store_true', help='ROS test transport instead of MQTT')
+p.add_argument('--mpc-solver', choices=['ipopt', 'acados'], default='ipopt')
 p.add_argument('--scheduler-config', default=str(SIMULATION / 'config/local_scheduler.yaml'))
 p.add_argument('--dry-run', action='store_true')
 a = p.parse_args()
@@ -45,6 +46,7 @@ command = ['roslaunch', 'transcar_sim', 'local.launch',
            'gui:='+str(not a.headless).lower(), 'offline:='+str(a.offline).lower(),
            'lio_mode:='+('idle' if a.stage == 'app' else 'mapping' if a.stage == 'mapping' else 'relocation'),
            'navigation:='+str(a.stage in ('app', 'navigation')).lower(),
+           'mpc_solver:='+a.mpc_solver,
            'map_name:='+a.map_name, 'map_directory:='+str(maps),
            'map_relative_dir:='+Path(os.path.relpath(maps, SUPER_LIO)).as_posix(),
            'scheduler_config:='+str(config),

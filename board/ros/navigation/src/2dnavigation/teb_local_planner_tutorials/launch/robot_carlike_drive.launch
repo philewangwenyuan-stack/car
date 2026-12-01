@@ -11,6 +11,8 @@
 <launch>
   <arg name="controller_frequency" default="20.0"/>
   <arg name="local_planner" default="mpc_local_planner/MpcLocalPlannerROS"/>
+  <arg name="mpc_solver" default="ipopt"/>
+  <arg name="mpc_timing" default="false"/>
   <arg name="carlike_maneuvers" default="false"/>
   <arg name="maneuver_use_sim_wheels" default="false"/>
 
@@ -37,6 +39,8 @@
                   file="$(find teb_local_planner_tutorials)/cfg/carlike/teb_local_planner_params.yaml" command="load" />
         <rosparam if="$(eval arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')"
                   file="$(find teb_local_planner_tutorials)/cfg/carlike/mpc_local_planner_params.yaml" command="load"/>
+        <param name="MpcLocalPlannerROS/solver/backend" value="$(arg mpc_solver)" type="str"/>
+        <param name="MpcLocalPlannerROS/controller/print_cpu_time" value="$(arg mpc_timing)" type="bool"/>
 
 		<param name="base_global_planner" value="hybrid_astar_planner/PosePlanner" />
         <!-- 轴距 1.20 m 时，1.40 m 半径对应约 0.71 rad 的前轮转角，为 MPC 留出转向余量。 -->

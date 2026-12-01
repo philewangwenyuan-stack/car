@@ -9,3 +9,4 @@ for transcar_ws in ros/navigation/devel_sim ros/scheduler/devel_sim ros/simulati
 done
 source "$transcar_root/scripts/deps_env.sh"
 export GAZEBO_PLUGIN_PATH="$transcar_root/ros/simulation/devel_sim/lib:${GAZEBO_PLUGIN_PATH:-}"
+export TRANSCAR_ACADOS_LIBRARY="${TRANSCAR_ACADOS_LIBRARY:-$transcar_root/.tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so}"

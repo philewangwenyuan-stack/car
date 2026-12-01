@@ -29,9 +29,22 @@ bash scripts/local_sim.sh --offline
 
 接入平板时使用 `bash scripts/local_sim.sh`。启动前停止使用同一 MQTT 身份的其他调度实例。
 
+### acados 车式 MPC
+
+使用 `mpc_solver:=acados` 选择 SQP-RTI 和部分凝聚 HPIPM。车辆模型以后轴为参考点，执行周期为 50 ms，共 20 个预测区间。全局 `PosePlanner` 生成包含行驶方向的路径，`move_base` 在确认车辆停稳后换向。MPC 跟踪当前段，求解结束后沿车体足迹复核轨迹。指定库缺失、求解超时或轨迹复核失败时，规划器拒绝输出本周期控制量。仿真位姿取自 Super-LIO，纵向速度取自 `/sim/joint_states`，舵角指令变化率以上一周期指令为基准。
+
+```bash
+sudo apt-get install -y git curl cmake build-essential python3-venv
+bash scripts/build_acados.sh
+bash scripts/build.sh
+bash scripts/local_sim.sh --offline --headless --lidar-backend cpu --mpc-solver acados
+```
+
+可用 `python3 scripts/verify_acados.py .tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so logs/mpc-tracking/acados-bicycle` 重跑运动学闭环。ROS/Gazebo 跟踪用 `source scripts/env.sh`，再运行 `python3 scripts/heading_workflow_smoke.py --tracking-run acados-01 --mpc-solver acados`。每次使用新的运行名。配置说明见 [车式 MPC 参数](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/carlike/mpc_local_planner_params.yaml)。
+
 ## RK3588 实车
 
-在板端目标架构环境中安装 `ros-noetic-mpc-local-planner` 并重新构建。当前导航由 Hybrid A* 生成全局路径，TU Dortmund MPC 负责运输、进梯和有地图点位的出梯动作。设备、标定和现场接管条件确认后启动实车链路。
+在板端目标架构环境中安装 `ros-noetic-mpc-local-planner` 并重新构建。全局规划使用 `hybrid_astar_planner/PosePlanner`，通过 Dubins 和 Reeds–Shepp 生成车式路径。TU Dortmund MPC 作为局部规划入口，负责运输、进梯和有地图点位的出梯动作。设备、标定和现场接管条件确认后启动实车链路。
 
 ```bash
 bash scripts/build.sh --robot-only
@@ -39,6 +52,8 @@ bash scripts/real_robot.sh
 ```
 
 板端开机自启使用 `sudo bash scripts/install_autostart.sh` 注册。配置、日志和验证流程见 [RK3588 部署](docs/RK3588_DEPLOYMENT.md#开机自启)。旧目录迁移见 [工程迁移](docs/PROJECT_LAYOUT.md)。
+
+实车及自启仍默认使用 Ipopt。acados 库应在目标架构上构建。如果板端没有代码生成环境，可从构建主机复制生成的 `model/generated` 目录，并通过 `TRANSCAR_ACADOS_GENERATED` 指向它，再运行 `scripts/build_acados.sh`。实车切换参数为 `mpc_solver:=acados`。当前实车配置从 `/odom` 读取车体纵向速度，使用上一周期转角指令估计舵角。现场验收需确认舵角反馈和估计偏差、换向停稳和进出梯时的安全间距。
 
 ## 检查
 

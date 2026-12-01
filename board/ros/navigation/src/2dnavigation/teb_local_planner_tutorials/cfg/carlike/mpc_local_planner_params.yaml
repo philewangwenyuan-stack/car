@@ -79,6 +79,13 @@ MpcLocalPlannerROS:
 
   # 数值求解器预算。控制循环的总耗时还包括 TF、代价地图和碰撞复核。
   solver:
+    backend: ipopt  # 启动参数 mpc_solver:=acados 选用 SQP-RTI 与部分凝聚 HPIPM。
+    acados:
+      library: ""  # 留空时由 scripts/env.sh 或 env_real.sh 定位本架构的库。
+      budget_ms: 35.0  # 求解和准备数据的墙钟时间上限（ms）。超时拒发本周期控制量。
+      clearance: 0.025  # 已带 padding 的足迹到障碍单元中心的附加余量（m），至少半个网格。
+      odometry_twist_in_world: false  # 实车为 base_link 速度。Gazebo 旧版 LIO 预测话题在启动时覆盖为 true。
+      joint_state_topic: ""  # 仿真读取车轮转速并检查舵角反馈有效性，位姿仍由 Super-LIO 给出。
     type: ipopt  # 非线性优化求解器。
     ipopt:
       iterations: 60     # 单次 Ipopt 求解的最大迭代次数。

@@ -1,0 +1,368 @@
+--- a/mpc_local_planner/include/mpc_local_planner/controller.h
++++ b/mpc_local_planner/include/mpc_local_planner/controller.h
+@@ -39,6 +39,8 @@
+ #include <ros/time.h>
+ 
+ #include <memory>
++#include <nav_core/transcar_acados.h>
++#include <sensor_msgs/JointState.h>
+ #include <mutex>
+ 
+ namespace mpc_local_planner {
+@@ -57,6 +59,10 @@
+     using PoseSE2 = teb_local_planner::PoseSE2;
+ 
+     Controller() = default;
++    ~Controller() override;
++    bool configureAcados(const ros::NodeHandle& nh, const std::vector<geometry_msgs::Point>& footprint,
++                         double resolution);
++    void setPreviousSteering(double steering) { _previous_steering = steering; }
+ 
+     bool configure(ros::NodeHandle& nh, const teb_local_planner::ObstContainer& obstacles, teb_local_planner::RobotFootprintModelPtr robot_model,
+                    const std::vector<teb_local_planner::PoseSE2>& via_points);
+@@ -105,6 +111,27 @@
+     bool setManeuverDirection(int direction);
+     void setManeuverLookahead(bool intermediate);
+ 
++ private:
++    bool stepAcados(const std::vector<geometry_msgs::PoseStamped>& plan, const geometry_msgs::Twist& velocity,
++                    ros::Time time, const corbo::TimeSeries::Ptr& controls, const corbo::TimeSeries::Ptr& poses);
++    bool checkAcadosFootprint(base_local_planner::CostmapModel& costmap,
++                              const std::vector<geometry_msgs::Point>& footprint, double inner, double outer) const;
++    void* _acados_library = nullptr;
++    void* _acados = nullptr;
++    transcar_acados::Destroy _acados_destroy = nullptr;
++    transcar_acados::Reset _acados_reset = nullptr;
++    transcar_acados::Solve _acados_solve = nullptr;
++    transcar_acados::Result _acados_result{};
++    const teb_local_planner::ObstContainer* _acados_obstacles = nullptr;
++    double _previous_steering = 0.0;
++    double _collision_sample_spacing = 0.025;
++    double _acados_budget_ms = 35.0;
++    bool _acados_world_velocity = false;
++    double _acados_wheel_radius = 0.0;
++    ros::Subscriber _acados_joints_sub;
++    std::mutex _acados_joints_mutex;
++    sensor_msgs::JointState::ConstPtr _acados_joints;
++
+  protected:
+     corbo::DiscretizationGridInterface::Ptr configureGrid(const ros::NodeHandle& nh);
+     RobotDynamicsInterface::Ptr configureRobotDynamics(const ros::NodeHandle& nh);
+--- a/mpc_local_planner/src/controller.cpp
++++ b/mpc_local_planner/src/controller.cpp
+@@ -50,6 +50,10 @@
+ 
+ #include <tf2/utils.h>
+ 
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <dlfcn.h>
+ #include <memory>
+ #include <mutex>
+ 
+@@ -58,6 +62,7 @@
+ bool Controller::configure(ros::NodeHandle& nh, const teb_local_planner::ObstContainer& obstacles,
+                            teb_local_planner::RobotFootprintModelPtr robot_model, const std::vector<teb_local_planner::PoseSE2>& via_points)
+ {
++    _acados_obstacles = &obstacles;
+     _dynamics = configureRobotDynamics(nh);
+     if (!_dynamics) return false;  // we may need state and control dimensions to check other parameters
+ 
+@@ -122,6 +127,15 @@
+         return false;
+     }
+ 
++    if (_acados)
++    {
++        if (!(std::abs(dt - transcar_acados::command_period) < 1e-6))
++        {
++            ROS_ERROR_THROTTLE(1.0, "The generated acados MPC requires controller_frequency=20 Hz");
++            return false;
++        }
++        return stepAcados(initial_plan, vel, t, u_seq, x_seq);
++    }
+     PoseSE2 start(initial_plan.front().pose);
+     PoseSE2 goal(initial_plan.back().pose);
+ 
+@@ -246,7 +260,220 @@
+     _ocp_result_pub.publish(msg);
+ }
+ 
+-void Controller::reset() { PredictiveController::reset(); }
++void Controller::reset()
++{
++    if (_acados) _acados_reset(_acados);
++    PredictiveController::reset();
++}
++
++Controller::~Controller()
++{
++    _acados_joints_sub.shutdown();
++    if (_acados) _acados_destroy(_acados);
++    if (_acados_library) dlclose(_acados_library);
++}
++
++bool Controller::configureAcados(const ros::NodeHandle& nh, const std::vector<geometry_msgs::Point>& footprint,
++                                 double resolution)
++{
++    std::string backend;
++    nh.param<std::string>("solver/backend", backend, "ipopt");
++    if (backend == "ipopt") return true;
++    if (backend != "acados" || _robot_type != "simple_car" || footprint.size() < 4 || !(resolution > 0))
++    {
++        ROS_ERROR_STREAM("Unsupported MPC backend or rear-axle footprint: " << backend);
++        return false;
++    }
++
++    std::string path;
++    nh.param<std::string>("solver/acados/library", path, "");
++    if (path.empty())
++    {
++        const char* environment = std::getenv("TRANSCAR_ACADOS_LIBRARY");
++        if (environment) path = environment;
++    }
++    if (path.empty()) path = "libtranscar_acados_backend.so";
++    _acados_library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!_acados_library)
++    {
++        ROS_ERROR_STREAM("Cannot load requested acados backend from " << path << ": " << dlerror());
++        return false;
++    }
++    using namespace transcar_acados;
++    auto version = reinterpret_cast<Version>(dlsym(_acados_library, "transcar_acados_abi"));
++    auto create = reinterpret_cast<Create>(dlsym(_acados_library, "transcar_acados_create"));
++    _acados_solve = reinterpret_cast<Solve>(dlsym(_acados_library, "transcar_acados_solve"));
++    _acados_reset = reinterpret_cast<Reset>(dlsym(_acados_library, "transcar_acados_reset"));
++    _acados_destroy = reinterpret_cast<Destroy>(dlsym(_acados_library, "transcar_acados_destroy"));
++    if (!version || version() != transcar_acados::abi || !create || !_acados_solve || !_acados_reset || !_acados_destroy)
++    {
++        ROS_ERROR("Incompatible acados backend library.");
++        dlclose(_acados_library);
++        _acados_library = nullptr;
++        return false;
++    }
++
++    Config cfg{};
++    cfg.wheelbase = static_cast<const SimpleCarModel&>(*_dynamics).getWheelbase();
++    cfg.max_forward = _normal_control_upper[0];
++    cfg.max_reverse = -_normal_control_lower[0];
++    cfg.max_steering = _normal_control_upper[1];
++    nh.param("robot/simple_car/acc_lim_x", cfg.acceleration, 0.25);
++    nh.param("robot/simple_car/dec_lim_x", cfg.deceleration, 0.30);
++    nh.param("robot/simple_car/max_steering_rate", cfg.steering_rate, 0.38);
++    // The costmap footprint already includes footprint_padding.
++    cfg.rear = cfg.front = footprint.front().x;
++    cfg.right = cfg.left = footprint.front().y;
++    for (const auto& point : footprint)
++    {
++        cfg.rear = std::min(cfg.rear, point.x);
++        cfg.front = std::max(cfg.front, point.x);
++        cfg.right = std::min(cfg.right, point.y);
++        cfg.left = std::max(cfg.left, point.y);
++    }
++    nh.param("solver/acados/clearance", cfg.clearance, 0.025);
++    cfg.clearance = std::max(0.5 * resolution, cfg.clearance);
++    nh.param("solver/acados/budget_ms", _acados_budget_ms, _acados_budget_ms);
++    nh.param("solver/acados/odometry_twist_in_world", _acados_world_velocity, false);
++    std::string joint_topic;
++    nh.param<std::string>("solver/acados/joint_state_topic", joint_topic, "");
++    if (!joint_topic.empty())
++    {
++        if (!nh.getParam("/vehicle/wheel_radius", _acados_wheel_radius) || !(_acados_wheel_radius > 0.0))
++        {
++            ROS_ERROR("The acados JointState feedback requires a positive /vehicle/wheel_radius.");
++            dlclose(_acados_library);
++            _acados_library = nullptr;
++            return false;
++        }
++        ros::NodeHandle ros_node;
++        _acados_joints_sub = ros_node.subscribe<sensor_msgs::JointState>(
++            joint_topic, 1, [this](const sensor_msgs::JointState::ConstPtr& joints) {
++                std::lock_guard<std::mutex> lock(_acados_joints_mutex);
++                _acados_joints = joints;
++            });
++    }
++    _collision_sample_spacing = 0.5 * resolution;
++    if (_acados_budget_ms > 0.0 && _acados_budget_ms < 50.0) _acados = create(&cfg);
++    if (!_acados)
++    {
++        ROS_ERROR("Cannot initialize acados with the configured limits.");
++        _acados_joints_sub.shutdown();
++        dlclose(_acados_library);
++        _acados_library = nullptr;
++        return false;
++    }
++    ROS_INFO("MPC backend: acados SQP_RTI / PARTIAL_CONDENSING_HPIPM at 20 Hz");
++    return true;
++}
++
++bool Controller::stepAcados(const std::vector<geometry_msgs::PoseStamped>& plan, const geometry_msgs::Twist& velocity,
++                            ros::Time time, const corbo::TimeSeries::Ptr& controls, const corbo::TimeSeries::Ptr& poses)
++{
++    using namespace transcar_acados;
++    using Clock = std::chrono::steady_clock;
++    const auto begin = Clock::now();
++    std::vector<Pose> ref;
++    ref.reserve(plan.size());
++    for (const auto& pose : plan)
++        ref.push_back({pose.pose.position.x, pose.pose.position.y, tf2::getYaw(pose.pose.orientation)});
++    std::vector<Obstacle> obstacles;
++    obstacles.reserve(_acados_obstacles->size());
++    for (const auto& obstacle : *_acados_obstacles)
++    {
++        const auto& point = obstacle->getCentroid();
++        obstacles.push_back({point.x(), point.y()});
++    }
++    const auto& first = ref.front();
++    // The legacy simulation predictor publishes world-frame velocity.
++    double speed = _acados_world_velocity
++        ? std::cos(first.yaw)*velocity.linear.x + std::sin(first.yaw)*velocity.linear.y : velocity.linear.x;
++    if (_acados_joints_sub)
++    {
++        sensor_msgs::JointState::ConstPtr joints;
++        {
++            std::lock_guard<std::mutex> lock(_acados_joints_mutex);
++            joints = _acados_joints;
++        }
++        if (!joints || joints->header.stamp.isZero() || std::abs((time-joints->header.stamp).toSec()) > 0.20)
++        {
++            ROS_WARN_THROTTLE(1.0, "acados is waiting for fresh wheel and steering feedback");
++            return false;
++        }
++        const auto index = [&joints](const char* name) {
++            return static_cast<std::size_t>(std::find(joints->name.begin(), joints->name.end(), name)-joints->name.begin());
++        };
++        const auto left = index("rear_left_joint"), right = index("rear_right_joint"), steer = index("steering_joint");
++        if (left >= joints->name.size() || right >= joints->name.size() || steer >= joints->name.size() ||
++            left >= joints->velocity.size() || right >= joints->velocity.size() || steer >= joints->position.size())
++        {
++            ROS_ERROR_THROTTLE(1.0, "Invalid rear-wheel and steering JointState for acados");
++            return false;
++        }
++        speed = 0.5 * _acados_wheel_radius * (joints->velocity[left] + joints->velocity[right]);
++        if (!std::isfinite(joints->position[steer])) return false;
++    }
++    // The output is a position setpoint for a servo with its own dynamics.
++    // Rate-limit the requested angle around the previous setpoint; centering
++    // it on the lagging joint at every step starves the steering actuator.
++    const State current{first.x, first.y, first.yaw, speed, _previous_steering};
++    _ocp_successful = _acados_solve(_acados, &current, ref.data(), ref.size(), obstacles.data(), obstacles.size(),
++                                    _maneuver_direction, &_acados_result);
++    const double elapsed = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
++    ROS_INFO_STREAM_COND(_print_cpu_time, "acados ms: prepare=" << _acados_result.preparation_ms
++                        << " feedback=" << _acados_result.feedback_ms << " cycle=" << elapsed
++                        << " status=" << _acados_result.status);
++    if (!_ocp_successful || elapsed > _acados_budget_ms)
++    {
++        ROS_WARN_THROTTLE(1.0, "Rejected acados solve (status %d, %.2f ms)", _acados_result.status, elapsed);
++        _ocp_successful = false;
++        return false;
++    }
++    poses->clear();
++    controls->clear();
++    poses->setTimeFromStart(time.toSec());
++    controls->setTimeFromStart(time.toSec());
++    for (int i = 0; i <= horizon; ++i)
++    {
++        const double dt = i == 0 ? 0.0 : command_period + (i - 1)*preview_period;
++        const auto& state = _acados_result.samples[i];
++        poses->add(dt, Eigen::Vector3d(state.x, state.y, state.yaw));
++        if (i < horizon)
++        {
++            const auto& next = _acados_result.samples[i+1];
++            controls->add(dt, Eigen::Vector2d(next.speed, next.steering));
++        }
++    }
++    _x_ts = poses;
++    _u_ts = controls;
++    if (_publish_ocp_results) publishOptimalControlResult();
++    ++_ocp_seq;
++    return true;
++}
++
++bool Controller::checkAcadosFootprint(base_local_planner::CostmapModel& costmap,
++                                      const std::vector<geometry_msgs::Point>& footprint,
++                                      double inner, double outer) const
++{
++    if (!_ocp_successful) return false;
++    const auto& samples = _acados_result.samples;
++    if (costmap.footprintCost(samples[0].x, samples[0].y, samples[0].yaw, footprint, inner, outer) < 0) return false;
++    for (int i = 1; i <= transcar_acados::horizon; ++i)
++    {
++        const auto& a = samples[i-1];
++        const auto& b = samples[i];
++        const double yaw_delta = std::remainder(b.yaw-a.yaw, 2.0*M_PI);
++        const double sweep = std::hypot(b.x-a.x, b.y-a.y) + outer*std::abs(yaw_delta);
++        const int steps = std::max(1, static_cast<int>(std::ceil(sweep/_collision_sample_spacing)));
++        for (int step = 1; step <= steps; ++step)
++        {
++            const double u = double(step)/steps;
++            if (costmap.footprintCost(a.x+(b.x-a.x)*u, a.y+(b.y-a.y)*u, a.yaw+yaw_delta*u,
++                                      footprint, inner, outer) < 0) return false;
++        }
++    }
++    return true;
++}
+ 
+ bool Controller::setManeuverDirection(int direction)
+ {
+@@ -922,6 +1149,7 @@
+                                           double inscribed_radius, double circumscribed_radius, double min_resolution_collision_check_angular,
+                                           int look_ahead_idx)
+ {
++    if (_acados) return checkAcadosFootprint(*costmap_model, footprint_spec, inscribed_radius, circumscribed_radius);
+     if (!_grid)
+     {
+         ROS_ERROR("Controller must be configured before invoking step().");
+--- a/mpc_local_planner/src/mpc_local_planner_ros.cpp
++++ b/mpc_local_planner/src/mpc_local_planner_ros.cpp
+@@ -121,6 +121,12 @@
+             return;
+         }
+ 
++        if (!_controller.configureAcados(nh, _costmap_ros->getRobotFootprint(), _costmap->getResolution()))
++        {
++            ROS_ERROR("MPC backend configuration failed.");
++            return;
++        }
++
+         // create visualization instance
+         _publisher.initialize(nh, _controller.getRobotDynamics(), _global_frame);
+ 
+@@ -369,6 +375,7 @@
+         std::lock_guard<std::mutex> vp_lock(_via_point_mutex);
+         std::lock_guard<std::mutex> obst_lock(_custom_obst_mutex);
+         _controller.setManeuverLookahead(_maneuver_direction != 0 && goal_idx < int(_global_plan.size()) - 1);
++        _controller.setPreviousSteering(_last_cmd.angular.z);
+         success = _controller.step(transformed_plan, _robot_vel, dt, t, _u_seq, _x_seq);
+     }
+ 
+--- a/mpc_local_planner/CMakeLists.txt
++++ b/mpc_local_planner/CMakeLists.txt
+@@ -19,6 +19,7 @@
+   geometry_msgs
+   interactive_markers
+   nav_core
++  sensor_msgs
+   nav_msgs
+   mbf_costmap_core
+   mbf_msgs
+@@ -214,6 +215,7 @@
+ )
+ 
+ target_link_libraries(mpc_local_planner
++   ${CMAKE_DL_LIBS}
+   mpc_local_planner_utils
+   mpc_local_planner_optimal_control
+   corbo_controllers
+--- a/mpc_local_planner/package.xml
++++ b/mpc_local_planner/package.xml
+@@ -36,6 +36,7 @@
+   <depend>geometry_msgs</depend>
+   <depend>interactive_markers</depend>
+   <depend>nav_core</depend>
++  <depend>sensor_msgs</depend>
+   <depend>nav_msgs</depend>
+   <depend>mbf_costmap_core</depend>
+   <depend>mbf_msgs</depend>

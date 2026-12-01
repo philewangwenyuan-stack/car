@@ -41,3 +41,4 @@ source "$transcar_root/scripts/deps_env.sh"
 export ROS_MASTER_URI="${TRANSCAR_ROS_MASTER_URI:-http://192.168.8.192:11311}"
 export ROS_IP="${TRANSCAR_ROS_IP:-192.168.8.192}"
 unset ROS_HOSTNAME
+export TRANSCAR_ACADOS_LIBRARY="${TRANSCAR_ACADOS_LIBRARY:-$transcar_root/.tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so}"

@@ -10,6 +10,8 @@
   <arg name="sl_linka_port" default="8002"/>
   <arg name="lio_mode" default="mapping"/>
   <arg name="navigation" default="false"/>
+  <arg name="mpc_solver" default="ipopt"/>
+  <arg name="mpc_timing" default="false"/>
   <arg name="sim_max_forward_speed_mps" default="0.25"/>
   <arg name="map_name" default="map"/>
   <arg name="map_directory"/>
@@ -36,6 +38,8 @@
     <arg name="file_management_allowed_root" value="$(arg state_dir)"/>
     <arg name="lio_mode" value="$(arg lio_mode)"/>
     <arg name="navigation" value="$(arg navigation)"/>
+    <arg name="mpc_solver" value="$(arg mpc_solver)"/>
+    <arg name="mpc_timing" value="$(arg mpc_timing)"/>
     <arg name="sim_max_forward_speed_mps" value="$(arg sim_max_forward_speed_mps)"/>
     <arg name="map_name" value="$(arg map_name)"/>
     <arg name="map_directory" value="$(arg map_directory)"/>

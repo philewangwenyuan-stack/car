@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 import signal
 import shutil
@@ -18,11 +19,17 @@ parser.add_argument("--tracking-run", help="save a named MPC tracking run below 
 parser.add_argument("--reuse-tracking-map", help="reuse the synthetic map of a previous named tracking run")
 parser.add_argument("--tracking-case", choices=("all", "elevator", "transport"), default="all")
 parser.add_argument("--tracking-speed", type=float, default=0.25, help="simulation forward speed limit in m/s")
+parser.add_argument("--tracking-unload-goal", nargs=3, type=float, metavar=("X", "Y", "HEADING_DEG"),
+                    help="override the synthetic unloading pose in the map frame")
+parser.add_argument("--mpc-solver", choices=("acados", "ipopt"), default="ipopt")
 options = parser.parse_args()
 if (options.reuse_tracking_map or options.tracking_case != "all") and not options.tracking_run:
     parser.error("tracked case selection and map reuse require --tracking-run")
 if not math.isfinite(options.tracking_speed) or not 0.03 <= options.tracking_speed <= 0.7:
     parser.error("--tracking-speed must be between 0.03 and 0.7 m/s")
+if options.tracking_unload_goal and (not options.tracking_run or options.tracking_case == "elevator"
+                                    or not all(map(math.isfinite, options.tracking_unload_goal))):
+    parser.error("--tracking-unload-goal requires a tracked transport run and finite coordinates")
 if options.reuse_tracking_map and not options.reuse_tracking_map.replace("-", "").isalnum():
     parser.error("--reuse-tracking-map must contain letters, digits, or hyphens")
 if options.tracking_run and not options.tracking_run.replace("-", "").isalnum():
@@ -87,9 +94,9 @@ try:
     launch = ['roslaunch', 'transcar_sim', 'local.launch', 'gui:=false', 'offline:=true',
               'sl_linka_port:=18004', 'lio_mode:=idle', 'navigation:=true', 'map_directory:='+str(logs),
               'map_relative_dir:=map', 'state_dir:='+str(logs/'state'), 'log_dir:='+str(logs/'runtime'),
-              'scheduler_config:='+str(offline_config_path)]
+              'scheduler_config:='+str(offline_config_path), 'mpc_solver:='+options.mpc_solver]
     if options.tracking_run:
-        launch.extend(('lidar_backend:=cpu', 'sim_max_forward_speed_mps:='+str(options.tracking_speed)))
+        launch.extend(('lidar_backend:=cpu', 'mpc_timing:=true', 'sim_max_forward_speed_mps:='+str(options.tracking_speed)))
     if reused_map:
         launch.append('spawn_x:=3.0')
     start('local', launch)
@@ -206,7 +213,10 @@ try:
     scan=rospy.wait_for_message('/scan',LaserScan,timeout=5)
     record('one_carlike_mpc_controller_for_pose_goals',scan_min_m=min(r for r in scan.ranges if math.isfinite(r)))
     if options.tracking_run:
+        backend = rospy.get_param('/move_base/MpcLocalPlannerROS/solver/backend')
+        assert backend == options.mpc_solver
         record('active_limits',
+               mpc_solver=backend,
                mpc_max_velocity_mps=rospy.get_param('/move_base/MpcLocalPlannerROS/robot/simple_car/max_vel_x'),
                controller_frequency_hz=rospy.get_param('/move_base/controller_frequency'),
                chassis_max_velocity_mps=rospy.get_param('/controller/max_forward_speed_mps'))
@@ -366,8 +376,12 @@ try:
 
     if options.tracking_case != "elevator":
         base=poses[-1].pose.pose.position
+        unload = options.tracking_unload_goal or (base.x+4.0, base.y-4.0, 180.)
         goals=[('load','loading',base.x+2.0,base.y-2.0,-90.),
-               ('unload','unloading',base.x+4.0,base.y-4.0,180.)]
+               ('unload','unloading',*unload)]
+        if options.tracking_run:
+            record('transport_goal_poses',
+                   poses={pid: dict(x=x, y=y, heading_deg=h) for pid, _, x, y, h in goals})
         for pid,typ,x,y,h in goals:
             command('point/upsert',dict(projectId=project,mapId=map_id,pointId=pid,type=typ,x=x,y=y,headingDeg=h))
         command('task/config',dict(projectId=project,taskId='heading_task',mapId=map_id,
@@ -440,6 +454,17 @@ finally:
         handle.close()
     local_log = logs / 'local.log'
     local_text = local_log.read_text(errors='replace') if local_log.exists() else ''
-    scheduler_escalated=bool(__import__('re').search(r'tile_scheduler_cpp[^\n]*escalating',local_text))
+    if options.tracking_run:
+        pattern = (r'acados ms: prepare=[\deE.+-]+ feedback=[\deE.+-]+ cycle=([\deE.+-]+) status=(-?\d+)'
+                   if options.mpc_solver == 'acados' else r'Cpu time: ([\deE.+-]+) ms\.')
+        values = re.findall(pattern, local_text)
+        samples = sorted(float(v[0] if isinstance(v, tuple) else v) for v in values)
+        if samples:
+            record('mpc_timing', samples=len(samples), median_ms=samples[(len(samples)-1)//2],
+                   p95_ms=samples[math.ceil(0.95*len(samples))-1], max_ms=samples[-1],
+                   over_50ms=sum(ms > 50 for ms in samples),
+                   **({'nonzero_solver_status': sum(v[1] != '0' for v in values)}
+                      if options.mpc_solver == 'acados' else {}))
+    scheduler_escalated=bool(re.search(r'tile_scheduler_cpp[^\n]*escalating',local_text))
     record('shutdown', seconds=time.monotonic()-shutdown_started, scheduler_escalated=scheduler_escalated)
     assert not scheduler_escalated, 'scheduler did not stop on SIGINT'
