@@ -341,7 +341,8 @@ bool SchedulerNode::startPlannedPath() {
   std::string navigation_map_error;
   if (!publishNavigationMap(latest_path_.project_id,
                             latest_path_.map_id,
-                            navigation_map_error)) {
+                            navigation_map_error,
+                            &latest_path_.points.back().pose.position, true)) {
     task_manager_.planningFailed("navigation_map_not_ready: " + navigation_map_error);
     ROS_ERROR_STREAM("Navigation goal publish rejected: navigation map unavailable: "
                      << navigation_map_error);
@@ -350,7 +351,8 @@ bool SchedulerNode::startPlannedPath() {
     return false;
   }
   resetSlowdownSpeedLimit();
-  if (!lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id)) return false;
+  if (emergency_stop_active_.load() ||
+      !lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id)) return false;
   const double task_speed = taskNavigationSpeed();
   if (!setNavigationMaxSpeed(task_speed)) {
     ROS_ERROR_STREAM("Navigation goal publish rejected: invalid task runSpeed="
@@ -442,11 +444,17 @@ bool SchedulerNode::resumePausedTransportTarget(std::string& error) {
   std::string navigation_map_error;
   if (!publishNavigationMap(latest_path_.project_id,
                             latest_path_.map_id,
-                            navigation_map_error)) {
+                            navigation_map_error,
+                            &latest_path_.points.back().pose.position, true)) {
     error = "navigation map unavailable: " + navigation_map_error;
     return false;
   }
   const auto first_goal = task_manager_.currentGoalIndex();
+  if (emergency_stop_active_.load() ||
+      !lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id)) {
+    error = "emergency stop or localization unavailable";
+    return false;
+  }
   if (latest_path_.continuous_waypoints && first_goal + 1 < latest_path_.points.size() &&
       navigation_route_pub_.getNumSubscribers() == 0U) {
     error = "continuous_waypoint_navigation_unavailable";

@@ -18,12 +18,14 @@ class MapperFreezeTest(unittest.TestCase):
         from std_msgs.msg import Header
         from std_srvs.srv import Trigger
 
-        port = 11379
         with socket.socket() as probe:
-            probe.bind(("127.0.0.1", port))  # Refuse to reuse another test/live master.
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
         os.environ["ROS_MASTER_URI"] = "http://127.0.0.1:{}".format(port)
         os.environ["ROS_IP"] = "127.0.0.1"
         os.environ.pop("ROS_HOSTNAME", None)
+        binary = os.environ.get("TRANSCAR_MAPPER_TEST_BINARY")
+        mapper = [binary] if binary else ["rosrun", "cloud_to_occupancy_grid", "cloud_to_occupancy_grid_node"]
         processes = []
         with tempfile.TemporaryDirectory(prefix="mapper-freeze-") as directory:
             with open(os.path.join(directory, "ros.log"), "w") as log:
@@ -32,18 +34,19 @@ class MapperFreezeTest(unittest.TestCase):
                                                       stderr=log, start_new_session=True))
                     deadline = time.monotonic() + 20
                     while True:
+                        if processes[0].poll() is not None:
+                            self.fail("private ROS master failed to start")
                         try:
                             with socket.create_connection(("127.0.0.1", port), timeout=.2): break
                         except OSError:
                             if time.monotonic() >= deadline: raise
                             time.sleep(.1)
                     rospy.init_node("freeze_fixture", anonymous=True, disable_signals=True)
-                    processes.append(subprocess.Popen([
-                        "rosrun", "cloud_to_occupancy_grid", "cloud_to_occupancy_grid_node",
+                    processes.append(subprocess.Popen(mapper + [
                         "__name:=freeze_mapper", "_map_width:=500", "_map_height:=500",
                         "_origin_x:=-60", "_origin_y:=-60", "_sensor_frame:=map",
                         "_cloud_topic:=/freeze_fixture/cloud", "_map_topic:=/freeze_fixture/map",
-                        "_tablet_map_topic:=", "_reprojection_enabled:=false",
+                        "_reprojection_enabled:=false",
                         "_publish_cropped_map:=true", "_save_cropped_map:=true", "_map_directory:=" + directory,
                     ], stdout=log, stderr=log, start_new_session=True))
                     rospy.wait_for_service("/freeze_mapper/freeze_map", timeout=20)
@@ -57,6 +60,7 @@ class MapperFreezeTest(unittest.TestCase):
                     from std_msgs.msg import String
                     empty = rospy.wait_for_message("/freeze_fixture/map", OccupancyGrid, timeout=5)
                     self.assertEqual((empty.info.width, empty.info.height, list(empty.data)), (1, 1, [-1]))
+                    self.assertNotIn("/tablet/map", dict(rospy.get_published_topics()))
                     status = rospy.wait_for_message("/freeze_mapper/storage_status", String, timeout=5)
                     self.assertIn("tile_bytes=0 ", status.data)
                     with open("/proc/{}/status".format(processes[-1].pid)) as proc:
@@ -73,10 +77,20 @@ class MapperFreezeTest(unittest.TestCase):
                         if time.monotonic() > deadline: self.fail("scan not integrated")
                     self.assertAlmostEqual(expanded.info.origin.position.x, -6., places=5)
                     self.assertLess(expanded.info.width * expanded.info.height, 10000)
+                    repeated = []
+                    subscriber = rospy.Subscriber("/freeze_fixture/map", OccupancyGrid, repeated.append)
+                    deadline = time.monotonic() + 4
+                    while len(repeated) < 2:
+                        if time.monotonic() > deadline: self.fail("expected periodic map publications")
+                        time.sleep(.05)
+                    subscriber.unregister()
+                    self.assertEqual(repeated[-1].header.stamp, expanded.header.stamp)
+                    self.assertEqual(repeated[-1].data, expanded.data)
                     self.assertTrue(rospy.ServiceProxy("/freeze_mapper/reset_map", Trigger)().success)
                     time.sleep(1.2)
                     cleared = rospy.wait_for_message("/freeze_fixture/map", OccupancyGrid, timeout=5)
                     self.assertEqual(len(cleared.data), 1)
+                    self.assertGreater(cleared.header.stamp, expanded.header.stamp)
                     status = rospy.wait_for_message("/freeze_mapper/storage_status", String, timeout=5)
                     self.assertIn("tile_bytes=0 ", status.data)
                     stamp = rospy.Time.now()
@@ -106,8 +120,7 @@ class MapperFreezeTest(unittest.TestCase):
                         self.assertEqual(tuple(map(int, pgm.readline().split())),
                                          (after.info.width, after.info.height))
                     # A separate mapper with a tiny snapshot cap rejects publication/save/freeze.
-                    processes.append(subprocess.Popen([
-                        "rosrun", "cloud_to_occupancy_grid", "cloud_to_occupancy_grid_node",
+                    processes.append(subprocess.Popen(mapper + [
                         "__name:=limited_mapper", "_sensor_frame:=map", "_reprojection_enabled:=false",
                         "_cloud_topic:=/limit_fixture/cloud", "_map_topic:=/limit_fixture/map",
                         "_tablet_map_topic:=", "_autosave:=false", "_max_snapshot_cells:=10",
@@ -128,8 +141,7 @@ class MapperFreezeTest(unittest.TestCase):
                     self.assertFalse(rospy.ServiceProxy("/limited_mapper/save_map", Trigger)().success)
                     self.assertFalse(os.path.exists(os.path.join(directory, "limited", "grinder_map.pgm")))
                     # Exhaust a 1 MiB tile budget with a dense fan, then verify fail-closed and reset.
-                    processes.append(subprocess.Popen([
-                        "rosrun", "cloud_to_occupancy_grid", "cloud_to_occupancy_grid_node",
+                    processes.append(subprocess.Popen(mapper + [
                         "__name:=budget_mapper", "_sensor_frame:=map", "_reprojection_enabled:=false",
                         "_cloud_topic:=/budget_fixture/cloud", "_map_topic:=/budget_fixture/map",
                         "_tablet_map_topic:=", "_autosave:=false", "_max_grid_memory_mb:=1",
@@ -173,12 +185,11 @@ class MapperFreezeTest(unittest.TestCase):
                             Header(stamp=rospy.Time.now(), frame_id="sensor"), [(1., 0., .3)])
                         return response
                     keyframe_service = rospy.Service("/replay_fixture/keyframe", GetKeyframe, keyframe)
-                    processes.append(subprocess.Popen([
-                        "rosrun", "cloud_to_occupancy_grid", "cloud_to_occupancy_grid_node",
+                    processes.append(subprocess.Popen(mapper + [
                         "__name:=replay_mapper", "_sensor_frame:=map", "_reprojection_enabled:=true",
                         "_loop_revision_topic:=/replay_fixture/revision", "_keyframe_service:=/replay_fixture/keyframe",
                         "_cloud_topic:=/replay_fixture/cloud", "_map_topic:=/replay_fixture/map",
-                        "_tablet_map_topic:=", "_autosave:=false",
+                        "_tablet_map_topic:=/replay_fixture/tablet", "_tablet_publish_frequency:=5.0", "_autosave:=false",
                     ], stdout=log, stderr=log, start_new_session=True))
                     rospy.wait_for_service("/replay_mapper/freeze_map", timeout=20)
                     revision = rospy.Publisher("/replay_fixture/revision", UInt64, queue_size=1, latch=True)
@@ -191,6 +202,15 @@ class MapperFreezeTest(unittest.TestCase):
                         time.sleep(.1)
                     self.assertAlmostEqual(replay.info.origin.position.x, 9., places=5)
                     self.assertIn(0, replay.data)
+                    deadline = time.monotonic() + 5
+                    while True:
+                        tablet = rospy.wait_for_message("/replay_fixture/tablet", OccupancyGrid, timeout=5)
+                        if 100 in tablet.data: break
+                        if time.monotonic() > deadline: self.fail("tablet did not publish the revised grid")
+                        time.sleep(.1)
+                    self.assertEqual(tablet.header.stamp, replay.header.stamp)
+                    self.assertEqual(tablet.info, replay.info)
+                    self.assertEqual(tablet.data, replay.data)
                     keyframe_service.shutdown()
 
                 finally:

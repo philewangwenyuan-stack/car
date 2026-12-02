@@ -2351,12 +2351,30 @@ private fun formatDecimal(value: Double, decimals: Int, suffix: String): String 
 
 /** LocalizationReady is the LIO node's waiting state; only the boolean confirms a solution. */
 internal fun DeviceStatusData.toLocalizationStatusText(): String = when {
+    radarLocalizationMessage == "registration_stable_frames_pending" -> "匹配已完成，正在确认定位稳定性"
+    radarLocalizationReady && radarLocalizationMessage.startsWith("registration_") ->
+        "定位质量下降 · ${localizationProblemText(radarLocalizationMessage)}"
     radarLocalizationReady -> "定位成功，可以规划路径"
     radarSystemStatus == "LocalizationFailed" ->
-        "定位失败：${radarLocalizationMessage}，请重新选择楼层或设置位姿"
+        "定位失败：${localizationProblemText(radarLocalizationMessage)}，请重新选择楼层或设置位姿"
+    radarSystemStatus == "LocalizationRunning" && radarLocalizationMessage.startsWith("registration_") ->
+        "正在确认重定位 · ${localizationProblemText(radarLocalizationMessage)}"
     radarLocalizationMessage == "map_loaded" -> "地图已加载，点击「开启重定位」"
     radarLocalizationMessage == "waiting_for_initial_pose" -> "请点选车辆位置并设置朝向"
     radarSystemStatus == "LocalizationRunning" -> "正在重定位…"
     radarSystemStatus == "LocalizationMapLoading" -> "正在加载地图…"
     else -> "选择楼层后，设置车辆位置与朝向"
+}
+
+private fun localizationProblemText(reason: String): String = when (reason) {
+    "registration_fitness_exceeded" -> "地图匹配误差过大"
+    "registration_inliers_insufficient", "registration_correspondences_insufficient" -> "有效匹配点不足"
+    "registration_covariance_exceeded" -> "定位不确定度过高"
+    "registration_not_converged" -> "定位迭代未收敛"
+    "registration_nonfinite_update" -> "定位计算异常"
+    "registration_pose_jump" -> "检测到位姿跳变"
+    "registration_diagnostics_stale" -> "配准质量数据中断"
+    "localization_pose_stale" -> "定位数据超时"
+    "localization_timeout" -> "重定位确认超时"
+    else -> reason
 }

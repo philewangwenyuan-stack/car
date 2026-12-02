@@ -15,6 +15,8 @@
   <arg name="mpc_timing" default="false"/>
   <arg name="carlike_maneuvers" default="false"/>
   <arg name="wheel_feedback_topic" default=""/>
+  <arg name="navigation_map_topic" default="/map"/>
+  <arg name="require_road_network" default="false"/>
 
         <!--  ************** Global Parameters ***************  -->
         <!-- /use_sim_time is owned by the unified runtime launcher. -->
@@ -35,6 +37,11 @@
   	 	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="local_costmap" />
   		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/local_costmap_params.yaml" command="load" />
   		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/global_costmap_params.yaml" command="load" />
+        <param name="global_costmap/static_layer/map_topic" value="$(arg navigation_map_topic)"/>
+        <param name="local_costmap/static_layer/map_topic" value="$(arg navigation_map_topic)"/>
+        <param name="global_costmap/static_layer/report_applied_map" value="$(arg require_road_network)"/>
+        <param name="local_costmap/static_layer/report_applied_map" value="$(arg require_road_network)"/>
+        <param name="local_costmap/static_layer/block_outside_map" value="$(arg require_road_network)"/>
         <rosparam if="$(eval arg('local_planner') == 'teb_local_planner/TebLocalPlannerROS')"
                   file="$(find teb_local_planner_tutorials)/cfg/carlike/teb_local_planner_params.yaml" command="load" />
         <rosparam if="$(eval arg('local_planner') == 'mpc_local_planner/MpcLocalPlannerROS')"
@@ -61,7 +68,6 @@
 		<param name="controller_patience" value="10.0" /> -->
 
 		<!-- replace topic name -->
-		<!-- <remap from="/map" to="/tile_navigation_map" /> -->
 	</node>
 
 

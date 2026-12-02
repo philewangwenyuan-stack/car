@@ -60,15 +60,6 @@ struct AngularHit {
   double y = 0.0;
 };
 
-struct MapSnapshot {
-  ros::Time load_time;
-  std::vector<int8_t> data;
-  int width = 0;
-  int height = 0;
-  double origin_x = 0.0;
-  double origin_y = 0.0;
-};
-
 double probabilityToLogOdds(double probability) {
   return std::log(probability / (1.0 - probability));
 }
@@ -90,7 +81,7 @@ class CloudToOccupancyGrid {
     storage_pub_ = private_nh_.advertise<std_msgs::String>("storage_status", 1, true);
 
     map_pub_ = nh_.advertise<nav_msgs::OccupancyGrid>(map_topic_, 1, true);
-    if (!tablet_map_topic_.empty()) {
+    if (!tablet_map_topic_.empty() && tablet_publish_frequency_ > 0.0) {
       tablet_map_pub_ = nh_.advertise<nav_msgs::OccupancyGrid>(tablet_map_topic_, 1, true);
     }
     cloud_sub_ = nh_.subscribe(cloud_topic_, 1, &CloudToOccupancyGrid::cloudCallback, this);
@@ -107,7 +98,7 @@ class CloudToOccupancyGrid {
     map_publish_timer_ = nh_.createTimer(
         ros::Duration(1.0 / map_publish_frequency_),
         &CloudToOccupancyGrid::publishMapTimer, this);
-    if (!tablet_map_topic_.empty() && tablet_publish_frequency_ > 0.0) {
+    if (tablet_map_pub_) {
       tablet_publish_timer_ = nh_.createTimer(
           ros::Duration(1.0 / tablet_publish_frequency_),
           &CloudToOccupancyGrid::publishTabletMapTimer, this);
@@ -174,7 +165,7 @@ class CloudToOccupancyGrid {
 
     private_nh_.param("processing_frequency", processing_frequency_, 5.0);
     private_nh_.param("map_publish_frequency", map_publish_frequency_, 1.0);
-    private_nh_.param("tablet_publish_frequency", tablet_publish_frequency_, 0.2);
+    private_nh_.param("tablet_publish_frequency", tablet_publish_frequency_, 0.0);
 
     private_nh_.param("autosave", autosave_, true);
     private_nh_.param("autosave_interval", autosave_interval_, 30.0);
@@ -532,14 +523,24 @@ class CloudToOccupancyGrid {
            static_cast<std::size_t>(x);
   }
 
-  MapSnapshot occupancySnapshot(bool crop) const {
+  nav_msgs::OccupancyGridConstPtr occupancySnapshot(bool crop, std::uint64_t* sequence = nullptr) {
     std::lock_guard<std::mutex> lock(map_mutex_);
+    if (storage_failed_.load()) throw std::runtime_error("map storage failed; reset or restart scan");
+    const auto version = update_sequence_.load();
+    if (sequence) *sequence = version;
+    const bool cacheable = crop == publish_cropped_map_;
+    const auto now = ros::Time::now();
+    if (cacheable && published_snapshot_ && published_snapshot_sequence_ == version &&
+        published_snapshot_->header.stamp <= now &&
+        (!published_snapshot_->header.stamp.isZero() || now.isZero())) {
+      return published_snapshot_;
+    }
+    if (cacheable) published_snapshot_.reset();
     int min_x = 0;
     int min_y = 0;
     int max_x = width_cells_ - 1;
     int max_y = height_cells_ - 1;
 
-    if (storage_failed_.load()) throw std::runtime_error("map storage failed; reset or restart scan");
     if (crop) {
       // Empty maps are a single unknown cell, never the entire capacity.
       if (grid_->max_x < 0) { max_x = max_y = 0; }
@@ -556,38 +557,37 @@ class CloudToOccupancyGrid {
         static_cast<uint64_t>(max_snapshot_cells_))
       throw std::runtime_error("map snapshot exceeds max_snapshot_cells");
 
-    MapSnapshot snapshot;
-    snapshot.load_time = map_load_time_;
-    snapshot.width = max_x - min_x + 1;
-    snapshot.height = max_y - min_y + 1;
-    snapshot.origin_x = origin_x_ + static_cast<double>(min_x) * resolution_;
-    snapshot.origin_y = origin_y_ + static_cast<double>(min_y) * resolution_;
-    snapshot.data.assign(static_cast<std::size_t>(snapshot.width) *
-                         static_cast<std::size_t>(snapshot.height), -1);
+    nav_msgs::OccupancyGridPtr snapshot(new nav_msgs::OccupancyGrid());
+    snapshot->header.stamp = now;
+    snapshot->header.frame_id = global_frame_;
+    auto& info = snapshot->info;
+    info.resolution = static_cast<float>(resolution_);
+    info.map_load_time = map_load_time_;
+    info.width = max_x - min_x + 1;
+    info.height = max_y - min_y + 1;
+    info.origin.position.x = origin_x_ + static_cast<double>(min_x) * resolution_;
+    info.origin.position.y = origin_y_ + static_cast<double>(min_y) * resolution_;
+    info.origin.orientation.w = 1.0;
+    snapshot->data.assign(static_cast<std::size_t>(info.width) * info.height, -1);
 
     grid_->visit([&](int x, int y, float odds) {
       if (x < min_x || x > max_x || y < min_y || y > max_y) return;
-      const std::size_t index = static_cast<std::size_t>(y - min_y) * snapshot.width + x - min_x;
-      if (odds >= occupied_log_odds_threshold_) snapshot.data[index] = 100;
-      else if (odds <= free_log_odds_threshold_) snapshot.data[index] = 0;
+      const std::size_t index = static_cast<std::size_t>(y - min_y) * info.width + x - min_x;
+      if (odds >= occupied_log_odds_threshold_) snapshot->data[index] = 100;
+      else if (odds <= free_log_odds_threshold_) snapshot->data[index] = 0;
     });
+    if (cacheable) {
+      published_snapshot_ = snapshot;
+      published_snapshot_sequence_ = version;
+    }
     return snapshot;
   }
 
-  nav_msgs::OccupancyGrid buildMapMessage() const {
-    nav_msgs::OccupancyGrid map;
-    map.header.stamp = ros::Time::now();
-    map.header.frame_id = global_frame_;
-    map.info.resolution = static_cast<float>(resolution_);
-    const MapSnapshot snapshot = occupancySnapshot(publish_cropped_map_);
-    map.info.map_load_time = snapshot.load_time;
-    map.info.width = static_cast<uint32_t>(snapshot.width);
-    map.info.height = static_cast<uint32_t>(snapshot.height);
-    map.info.origin.position.x = snapshot.origin_x;
-    map.info.origin.position.y = snapshot.origin_y;
-    map.info.origin.orientation.w = 1.0;
-    map.data = snapshot.data;
-    return map;
+  ros::Time publishGrid(const ros::Publisher& publisher) {
+    std::lock_guard<std::mutex> lock(publish_mutex_);
+    const auto snapshot = occupancySnapshot(publish_cropped_map_);
+    publisher.publish(snapshot);
+    return snapshot->header.stamp;
   }
 
   void publishStorageStatus() {
@@ -613,17 +613,18 @@ class CloudToOccupancyGrid {
 
   void publishMapTimer(const ros::TimerEvent&) {
     publishStorageStatus();
-    try { map_pub_.publish(buildMapMessage()); }
+    try { publishGrid(map_pub_); }
     catch (const std::exception& e) { ROS_ERROR_THROTTLE(5.0, "Map publication blocked: %s", e.what()); }
   }
 
   void publishTabletMapTimer(const ros::TimerEvent&) {
-    try { tablet_map_pub_.publish(buildMapMessage()); }
+    try { publishGrid(tablet_map_pub_); }
     catch (const std::exception& e) { ROS_ERROR_THROTTLE(5.0, "Tablet map blocked: %s", e.what()); }
   }
 
-  bool writeMapFiles(const MapSnapshot& snapshot, std::string* error_message) const {
+  bool writeMapFiles(const nav_msgs::OccupancyGrid& snapshot, std::string* error_message) const {
     try {
+      const auto& info = snapshot.info;
       const boost::filesystem::path directory(map_directory_);
       boost::filesystem::create_directories(directory);
       const boost::filesystem::path pgm_path = directory / (map_name_ + ".pgm");
@@ -636,11 +637,11 @@ class CloudToOccupancyGrid {
         throw std::runtime_error("cannot open " + pgm_temp.string());
       }
       pgm << "P5\n# CREATOR: cloud_to_occupancy_grid\n"
-          << snapshot.width << " " << snapshot.height << "\n255\n";
-      for (int y = snapshot.height - 1; y >= 0; --y) {
-        for (int x = 0; x < snapshot.width; ++x) {
+          << info.width << " " << info.height << "\n255\n";
+      for (auto y = info.height; y-- > 0;) {
+        for (std::uint32_t x = 0; x < info.width; ++x) {
           const std::size_t index = static_cast<std::size_t>(y) *
-                                    static_cast<std::size_t>(snapshot.width) +
+                                    static_cast<std::size_t>(info.width) +
                                     static_cast<std::size_t>(x);
           const int8_t value = snapshot.data[index];
           const unsigned char pixel = value < 0 ? 205U : (value >= 65 ? 0U : 254U);
@@ -658,7 +659,7 @@ class CloudToOccupancyGrid {
       }
       yaml << "image: " << map_name_ << ".pgm\n"
            << "resolution: " << resolution_ << "\n"
-           << "origin: [" << snapshot.origin_x << ", " << snapshot.origin_y << ", 0.0]\n"
+           << "origin: [" << info.origin.position.x << ", " << info.origin.position.y << ", 0.0]\n"
            << "negate: 0\n"
            << "occupied_thresh: " << occupied_threshold_ << "\n"
            << "free_thresh: " << map_server_free_threshold_ << "\n";
@@ -685,7 +686,7 @@ class CloudToOccupancyGrid {
   }
 
   void autosaveTimer(const ros::TimerEvent&) {
-    const std::uint64_t sequence = update_sequence_.load();
+    std::uint64_t sequence = update_sequence_.load();
     if ((save_only_when_changed_ && sequence == saved_sequence_.load()) ||
         saving_.exchange(true)) {
       return;
@@ -693,12 +694,12 @@ class CloudToOccupancyGrid {
     if (save_thread_.joinable()) {
       save_thread_.join();
     }
-    MapSnapshot snapshot;
-    try { snapshot = occupancySnapshot(save_cropped_map_); }
+    nav_msgs::OccupancyGridConstPtr snapshot;
+    try { snapshot = occupancySnapshot(save_cropped_map_, &sequence); }
     catch (const std::exception& e) { saving_.store(false); ROS_ERROR_STREAM(e.what()); return; }
     save_thread_ = std::thread([this, snapshot = std::move(snapshot), sequence]() {
       std::string error;
-      if (writeMapFiles(snapshot, &error)) {
+      if (writeMapFiles(*snapshot, &error)) {
         saved_sequence_.store(sequence);
       }
       saving_.store(false);
@@ -714,12 +715,12 @@ class CloudToOccupancyGrid {
     if (save_thread_.joinable()) {
       save_thread_.join();
     }
-    const std::uint64_t sequence = update_sequence_.load();
-    MapSnapshot snapshot;
-    try { snapshot = occupancySnapshot(save_cropped_map_); }
+    std::uint64_t sequence;
+    nav_msgs::OccupancyGridConstPtr snapshot;
+    try { snapshot = occupancySnapshot(save_cropped_map_, &sequence); }
     catch (const std::exception& e) { saving_.store(false); response.success = false;
       response.message = e.what(); return true; }
-    response.success = writeMapFiles(snapshot, &response.message);
+    response.success = writeMapFiles(*snapshot, &response.message);
     if (response.success) {
       saved_sequence_.store(sequence);
       response.message = map_directory_ + "/" + map_name_ + ".yaml";
@@ -748,6 +749,7 @@ class CloudToOccupancyGrid {
       response.message = "waiting for final cloud / loop reprojection";
       return true;
     }
+    ros::Time stamp;
     if (!frozen_) {
       last_processed_stamp_ = ros::Time();  // Include the last scan despite rate limiting.
       cloudCallback(latest_cloud_);
@@ -756,16 +758,20 @@ class CloudToOccupancyGrid {
         response.message = "final cloud transform is not ready";
         return true;
       }
-      try { occupancySnapshot(save_cropped_map_); occupancySnapshot(publish_cropped_map_); }
+      try {
+        if (save_cropped_map_ != publish_cropped_map_) occupancySnapshot(save_cropped_map_);
+        stamp = publishGrid(map_pub_);
+      }
       catch (const std::exception& e) { response.success = false; response.message = e.what(); return true; }
       frozen_ = true;
       // Keep subscriptions until node shutdown; dropping callbacks avoids
       // waiting for another AsyncSpinner thread while holding input_mutex_.
+    } else {
+      try { stamp = publishGrid(map_pub_); }
+      catch (const std::exception& e) { response.success = false; response.message = e.what(); return true; }
     }
-    const auto map = buildMapMessage();
-    map_pub_.publish(map);
     response.success = true;
-    response.message = std::to_string(map.header.stamp.toNSec());
+    response.message = std::to_string(stamp.toNSec());
     return true;
   }
 
@@ -859,6 +865,9 @@ class CloudToOccupancyGrid {
   int width_cells_;
   int height_cells_;
   mutable std::mutex map_mutex_;
+  std::mutex publish_mutex_;
+  nav_msgs::OccupancyGridConstPtr published_snapshot_;
+  std::uint64_t published_snapshot_sequence_{0};
   std::shared_ptr<mapper::TileBudget> tile_budget_;
   std::unique_ptr<mapper::SparseGrid> grid_;
   std::atomic<bool> storage_failed_{false};

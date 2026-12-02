@@ -46,7 +46,7 @@ cloud_to_occupancy_grid:
 
   processing_frequency: 5.0
   map_publish_frequency: 1.0
-  tablet_publish_frequency: 0.2
+  tablet_publish_frequency: 0.0 # APP 通过 MQTT 获取预览，外部 ROS 客户端需要时可设为正值。
 
   autosave: false
   autosave_interval: 30.0

@@ -14,6 +14,7 @@
   <arg name="map_topic" default="/map" />
   <arg name="odom_topic" default="/lio/odom" />
   <arg name="navigation_map_topic" default="/tile_navigation_map" />
+  <arg name="require_road_network_costmap" default="false"/>
   <arg name="start_3d_lio" default="true" />
   <!-- Supported values: relocation or mapping. The two modes are mutually exclusive. -->
   <arg name="lio_mode" default="idle" />
@@ -76,6 +77,7 @@
     <param name="map_topic" value="$(arg map_topic)" />
     <param name="odom_topic" value="$(arg odom_topic)" />
     <param name="navigation_map_topic" value="$(arg navigation_map_topic)" />
+    <param name="require_road_network_costmap" value="$(arg require_road_network_costmap)" type="bool"/>
     <param name="sl_linka_port" value="$(arg sl_linka_port)" />
     <param name="file_management_enabled" value="$(arg file_management_enabled)" />
     <param name="file_management_base_url" value="$(arg file_management_base_url)" />

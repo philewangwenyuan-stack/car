@@ -61,6 +61,7 @@
     <arg name="simulation" value="false"/>
     <arg name="lio_base_link_tf" value="$(eval not arg('original_navigation'))"/>
     <arg name="mpc_elevator_navigation" value="$(eval arg('navigation') and not arg('original_navigation'))"/>
+    <arg name="require_road_network_costmap" value="$(eval arg('navigation') and not arg('original_navigation'))"/>
     <arg name="lio_wheel_fusion_localization" value="$(eval arg('lio_wheel_fusion_localization') and not arg('original_navigation') and not arg('offline'))"/>
     <arg name="plc_host" value="$(arg plc_host)"/>
     <arg name="plc_port" value="$(arg plc_port)"/>
@@ -85,6 +86,8 @@
       <arg name="mpc_solver" value="$(arg mpc_solver)"/>
       <arg name="carlike_maneuvers" value="$(arg carlike_maneuvers)"/>
       <arg name="wheel_feedback_topic" value="/chassis/navigation_wheels"/>
+      <arg name="navigation_map_topic" value="/tile_navigation_map"/>
+      <arg name="require_road_network" value="true"/>
     </include>
     <include unless="$(arg original_navigation)" file="$(find local_planner)/launch/local_planner.launch">
       <arg name="mpc_elevator_navigation" value="true"/>

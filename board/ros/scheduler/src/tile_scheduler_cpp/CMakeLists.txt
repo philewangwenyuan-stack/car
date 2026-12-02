@@ -4,6 +4,8 @@ project(tile_scheduler_cpp)
 add_compile_options(-std=c++14 -Wall -Wextra -Wpedantic)
 
 find_package(catkin REQUIRED COMPONENTS
+  actionlib_msgs
+  diagnostic_msgs
   message_generation
   geometry_msgs
   hybrid_astar_planner
@@ -27,7 +29,7 @@ generate_messages()
 
 catkin_package(
   INCLUDE_DIRS include
-  CATKIN_DEPENDS message_runtime geometry_msgs nav_msgs roscpp sensor_msgs std_msgs std_srvs super_lio tf2 tf2_geometry_msgs tf2_ros
+  CATKIN_DEPENDS message_runtime diagnostic_msgs geometry_msgs nav_msgs roscpp sensor_msgs std_msgs std_srvs super_lio tf2 tf2_geometry_msgs tf2_ros
 )
 
 set(SL_LINKA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/sl_linka")

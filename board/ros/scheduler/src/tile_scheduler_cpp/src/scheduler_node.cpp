@@ -1,4 +1,5 @@
 #include "tile_scheduler_cpp/scheduler_node.hpp"
+#include <actionlib_msgs/GoalID.h>
 #include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
 
 #include <boost/property_tree/json_parser.hpp>
@@ -60,8 +61,7 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   pnh_.param<double>("navigation_max_speed_limit_mps", navigation_max_speed_limit_mps_, 3.0);
   pnh_.param<double>("navigation_map_live_update_hz",
                      navigation_map_live_update_hz_, 1.0);
-  pnh_.param<bool>("navigation_map_clear_road_interior",
-                   navigation_map_clear_road_interior_, false);
+  pnh_.param("require_road_network_costmap", require_road_network_costmap_, false);
   pnh_.param<int>("slowdown_region_debounce_cycles",
                   slowdown_region_debounce_cycles_, 3);
   pnh_.param<int>("saved_map_preview_max_edge", saved_map_preview_max_edge_, 640);
@@ -84,6 +84,7 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   navigation_goal_pub_ = nh_.advertise<geometry_msgs::PoseStamped>(
       navigation_goal_topic_, 1, false);
   navigation_route_pub_ = nh_.advertise<nav_msgs::Path>("/move_base_simple/route", 1, false);
+  navigation_cancel_pub_ = nh_.advertise<actionlib_msgs::GoalID>("/move_base/cancel", 1, false);
   navigation_stop_pub_ = nh_.advertise<std_msgs::Int8>(navigation_stop_topic_, 1, true);
   navigation_control_mode_pub_ = nh_.advertise<std_msgs::Int8>(
       navigation_control_mode_topic_, 1, true);
@@ -117,10 +118,7 @@ void SchedulerNode::start() {
   publishNavigationControlMode(1, "scheduler_startup");
   publishNavigationStop(3, "scheduler_startup");
   setNavigationMaxSpeed(navigation_max_speed_mps_);
-  ROS_INFO_STREAM("Navigation road interior mode: "
-                  << (navigation_map_clear_road_interior_
-                          ? "clear_to_free"
-                          : "preserve_source_grid"));
+  invalidateNavigationMap();
   video_streamer_.start();
   sl_link_server_->start();
   mqtt_bridge_->start();

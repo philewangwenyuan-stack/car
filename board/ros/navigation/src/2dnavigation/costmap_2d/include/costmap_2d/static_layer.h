@@ -89,6 +89,10 @@ private:
   bool use_maximum_;
   bool first_map_only_;      ///< @brief Store the first static map and reuse it on reinitializing
   bool trinary_costmap_;
+  bool block_outside_map_{false};
+  ros::Publisher applied_map_pub_;
+  ros::Time received_map_stamp_;
+  ros::Time applied_map_stamp_;
   ros::Subscriber map_sub_, map_update_sub_;
 
   unsigned char lethal_threshold_, unknown_cost_value_;

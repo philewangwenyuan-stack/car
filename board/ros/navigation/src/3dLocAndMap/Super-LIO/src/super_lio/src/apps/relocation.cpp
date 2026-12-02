@@ -13,6 +13,7 @@
 #include <pcl/kdtree/kdtree_flann.h>
 #include <diagnostic_msgs/DiagnosticStatus.h>
 #include <diagnostic_msgs/KeyValue.h>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <iomanip>
@@ -24,6 +25,14 @@
 using namespace BASIC;
 
 namespace LI2Sup{
+
+namespace {
+template <class Algorithm>
+class RegistrationWithIterations : public Algorithm {
+public:
+  int iterations() const { return this->nr_iterations_; }
+};
+}  // namespace
 
 inline bool calc_plane_coeff(const int N, const std::array<V3, 5>& points, std::array<double, 4>& abcd)
 {
@@ -296,14 +305,14 @@ bool SuperLIOReLoc::kf_init(){
   pcl::PointCloud<pcl::PointXYZI>::Ptr tmp_src(new pcl::PointCloud<pcl::PointXYZI>());
   pcl::transformPointCloud(*init_obs_data_, *tmp_src, g_lidar_imu.matrix().cast<float>());
 
-  pcl::NormalDistributionsTransform<pcl::PointXYZI, pcl::PointXYZI> ndt;
+  RegistrationWithIterations<pcl::NormalDistributionsTransform<pcl::PointXYZI, pcl::PointXYZI>> ndt;
   ndt.setTransformationEpsilon(1e-4);
   ndt.setEuclideanFitnessEpsilon(1e-4);
   ndt.setMaximumIterations(25);
   ndt.setResolution(1.0);
   ndt.setInputTarget(loc_map_);
 
-  pcl::IterativeClosestPoint<pcl::PointXYZI, pcl::PointXYZI> icp;
+  RegistrationWithIterations<pcl::IterativeClosestPoint<pcl::PointXYZI, pcl::PointXYZI>> icp;
   icp.setMaxCorrespondenceDistance(4.0);
   icp.setMaximumIterations(60);
   icp.setTransformationEpsilon(1e-4);
@@ -315,8 +324,42 @@ bool SuperLIOReLoc::kf_init(){
   icp.setInputSource(tmp_src);
 
   pcl::PointCloud<pcl::PointXYZI>::Ptr unused_result(new pcl::PointCloud<pcl::PointXYZI>());
+  const auto ndt_started = std::chrono::steady_clock::now();
   ndt.align(*unused_result, init_guess_T.matrix().cast<float>());
+  const auto icp_started = std::chrono::steady_clock::now();
   icp.align(*unused_result, ndt.getFinalTransformation());
+  const auto icp_finished = std::chrono::steady_clock::now();
+  const auto elapsed_ms = [](const auto& duration) {
+    return std::chrono::duration<double, std::milli>(duration).count();
+  };
+  diagnostic_msgs::DiagnosticArray initial_diagnostics;
+  initial_diagnostics.header.stamp = initial_request_.stamp;
+  initial_diagnostics.header.frame_id = "map";
+  diagnostic_msgs::DiagnosticStatus initial;
+  initial.name = "super_lio_initial_registration";
+  initial.hardware_id = "super_lio";
+  initial.level = icp.hasConverged() ? diagnostic_msgs::DiagnosticStatus::OK :
+      diagnostic_msgs::DiagnosticStatus::WARN;
+  initial.message = icp.hasConverged() ? "initial ICP converged" : "initial ICP failed";
+  const auto add = [&initial](const std::string& key, const std::string& value) {
+    diagnostic_msgs::KeyValue item;
+    item.key = key;
+    item.value = value;
+    initial.values.push_back(item);
+  };
+  const Eigen::Matrix4f correction = init_guess_T.matrix().inverse().cast<float>() *
+      icp.getFinalTransformation();
+  add("ndt_iterations", std::to_string(ndt.iterations()));
+  add("ndt_elapsed_ms", std::to_string(elapsed_ms(icp_started - ndt_started)));
+  add("ndt_converged", ndt.hasConverged() ? "true" : "false");
+  add("icp_iterations", std::to_string(icp.iterations()));
+  add("icp_elapsed_ms", std::to_string(elapsed_ms(icp_finished - icp_started)));
+  add("icp_converged", icp.hasConverged() ? "true" : "false");
+  add("icp_fitness_m2", std::to_string(icp.getFitnessScore()));
+  add("initial_correction_xy_m", std::to_string(std::hypot(correction(0, 3), correction(1, 3))));
+  add("initial_correction_yaw_rad", std::to_string(std::atan2(correction(1, 0), correction(0, 0))));
+  initial_diagnostics.status.push_back(initial);
+  pub_registration_diag_.publish(initial_diagnostics);
 
   bool result = true;
   // if (icp.hasConverged() == false || icp.getFitnessScore() > 0.3)

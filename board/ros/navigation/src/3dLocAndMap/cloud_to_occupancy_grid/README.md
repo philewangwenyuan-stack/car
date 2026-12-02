@@ -14,12 +14,16 @@
                                       v
                          cloud_to_occupancy_grid（增量 + 回环重投影）
                          -> /map
-                         -> /tablet/map
+                         -> /tablet/map（需显式启用）
                          -> PGM + YAML
 ```
 
 虽然 Super-LIO 的历史话题名是 `/lio/map_cloud`，源码实际每次发布的是当前帧
 点云变换到 `map` 后的结果，不是累计地图。不要把本节点连接到真正的累计 PCD。
+
+同一地图版本复用一份发布栅格，重复发布沿用该版本的时间戳。保存和发布的裁剪设置相同时，保存复用该栅格。
+APP 预览使用调度端的 MQTT 接口。外部 ROS 客户端可将 `tablet_publish_frequency`
+设为正值启用 `/tablet/map`，该话题复用同一栅格。
 
 ## 编译
 

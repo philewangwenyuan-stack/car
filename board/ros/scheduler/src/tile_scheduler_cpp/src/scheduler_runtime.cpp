@@ -123,6 +123,8 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
       (transport_phase == TransportPhase::EnteringElevator ||
        transport_phase == TransportPhase::ToElevatorExit);
   const auto operation = task_manager_.runtimeStatus().operation_state;
+  const auto localization = lio_bridge_.latestStatus();
+  const bool localization_failed = localization.radar_system_status == "LocalizationFailed";
   if (task_manager_.state() == SchedulerState::Running &&
       (operation == OperationState::Transporting || operation == OperationState::ReturningToLoading ||
        mpc_elevator_maneuver)) {
@@ -133,12 +135,20 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
           (ros::Time::now() - transform.header.stamp).toSec() < 1.0;
     } catch (const tf2::TransformException&) { navigation_pose_ready = false; }
     if (!navigation_pose_ready) {
+      const auto reason = localization_failed ? localization.radar_localization_message : "localization_lost_or_stale";
       if (mpc_elevator_maneuver) {
-        handleElevatorFailure("localization lost during elevator maneuver", 0);
+        handleElevatorFailure(reason, 0);
       } else {
-        pauseTask("localization_lost_or_stale");
+        pauseTask(reason);
       }
     }
+  } else if (localization_failed && navigation_control_mode_.load() == 0 &&
+             task_manager_.state() != SchedulerState::Running) {
+    publishNavigationStop(3, localization.radar_localization_message);
+    publishNavigationControlMode(1, localization.radar_localization_message);
+    chassis_.stopMotion();
+    chassis_.setTaskEnabled(false);
+    invalidateNavigationMap();
   }
   const SchedulerState before = task_manager_.state();
   const RobotStatus robot = currentStatus();
@@ -152,10 +162,15 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
         robot.radar_localization_ready && !emergency_stop_active_.load() &&
         !latest_path_.points.empty()) {
       navigation_retry_used_ = true;
-      if (publishPlannedGoal(false, task_manager_.currentGoalIndex())) {
+      std::string error;
+      if (publishNavigationMap(latest_path_.project_id, latest_path_.map_id, error,
+                               &latest_path_.points.back().pose.position, true) &&
+          !emergency_stop_active_.load() &&
+          lio_bridge_.readyForMap(latest_path_.project_id, latest_path_.map_id) &&
+          publishPlannedGoal(false, task_manager_.currentGoalIndex())) {
         ROS_WARN("Navigation stalled; requesting one replan through remaining waypoints");
       } else {
-        pauseTask("navigation_target_publisher_unavailable");
+        pauseTask(error.empty() || error == "ok" ? "navigation_target_publisher_unavailable" : error);
       }
     } else {
       pauseTask("navigation_no_progress");
@@ -174,6 +189,7 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
   updateSlowdownSpeedLimit();
   if (task_manager_.state() == SchedulerState::Running &&
       latest_path_.map_id == "LIVE_MAP" &&
+      !latest_path_.points.empty() &&
       navigation_map_live_update_hz_ > 0.0) {
     const ros::Time now = ros::Time::now();
     bool update_due = false;
@@ -187,9 +203,10 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
       std::string map_error;
       if (!publishNavigationMap(latest_path_.project_id,
                                 latest_path_.map_id,
-                                map_error)) {
+                                map_error, &latest_path_.points.back().pose.position)) {
         ROS_WARN_STREAM_THROTTLE(
             5.0, "Live navigation map update skipped: " << map_error);
+        if (require_road_network_costmap_) pauseTask("navigation_map_unavailable: " + map_error);
       }
     }
   }

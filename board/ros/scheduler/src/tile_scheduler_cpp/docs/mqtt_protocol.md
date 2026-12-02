@@ -1431,6 +1431,8 @@ App 使用带 `requestId` 的请求关联业务回复。每次新建或重新建
 |------|----------|----------|
 | `radar/mode/mapping` | `projectId`、`mapId`、`floorId`、`sessionId` | 重启 Super-LIO 建图和二维栅格节点。点云和栅格从零开始，已保存地图文件保留。 |
 | `map/preview` | `projectId`、`mapId=LIVE_MAP`、`sessionId` | 返回属于本次建图的有效栅格，回复带相同 `sessionId`。传已保存的 `mapId` 可以预览对应栅格。预览不切换活动地图。 |
+
+Super-LIO 初始配准结束后，调度按相同 ROS 时间戳配对位姿和配准诊断。默认连续 5 帧通过残差、内点、有效对应点、协方差和收敛检查后才设置 `radarLocalizationReady`。连续坏帧、诊断中断、非有限更新或位姿跳变会撤销放行。板端复用 `radarLocalizationMessage` 上报 `registration_*` 原因。初始配准的迭代次数和耗时见 `/super_lio/registration_diagnostics` 的 `super_lio_initial_registration` 项。
 | `map/save` | 原地图参数和 `sessionId` | 冻结点云与栅格后保存，成功时停止建图节点。保存失败保留当前会话供重试。 |
 | `radar/mode/idle` | `sessionId` | 取消指定建图会话，停止建图节点。 |
 | `map/importToRadar` | `projectId`、`mapId`、新的 `sessionId` | 加载定位图和规划图，回报 `map_loaded` 和车端实际使用的 `sessionId`。已加载的同版本地图可以复用现有会话。 |
@@ -2375,8 +2377,8 @@ rg/cloud/deviceCtrl/{devCode}/roadNetwork/set/reply
 任务向导航发送目标点前，调度程序使用原始栅格地图、路网、障碍区、擦除区和裁剪区生成
 `nav_msgs/OccupancyGrid` 类型的 `/tile_navigation_map`：
 
-- `navigation_map_clear_road_interior=false`（默认）时，路网内保留原始栅格值。
-- `navigation_map_clear_road_interior=true` 时，路网内原始墙体和未知栅格全部清为可通行值 `0`。
+- 路网内保留原始占用和未知栅格，显式擦除区域按其配置处理。
+- MPC 实车和仿真入口的全局与局部静态层均使用 `/tile_navigation_map`。任务和 MQTT 单点导航在两层都确认应用该版本后才下发目标。切图期间使用封闭栅格。
 - 启用的擦除区内部将原始墙体和未知栅格清为可通行值 `0`。
 - 路网外写为占用值 `100`。
 - 启用的障碍区内部写为占用值 `100`。

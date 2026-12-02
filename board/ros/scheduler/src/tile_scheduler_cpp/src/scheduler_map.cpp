@@ -290,11 +290,12 @@ bool SchedulerNode::importMapToRadar(const std::string& project_id,
     if (!version.empty() && version == loaded_localization_version_ &&
         !status.localization_session_id.empty() && status.localization_project_id == project_id &&
         status.localization_map_id == map_id && lio_bridge_.canAcceptInitialPose()) return true;
-    chassis_.stopMotion();
-    chassis_.setTaskEnabled(false);
-    publishNavigationStop(3, "load_localization_map");
   }
+  chassis_.stopMotion();
+  chassis_.setTaskEnabled(false);
+  publishNavigationStop(3, "load_localization_map");
   lio_bridge_.localizationMapLoading(project_id, map_id, session);
+  invalidateNavigationMap();
   const auto started = ros::WallTime::now();
   const bool loaded = !project_id.empty() && map_service_.loadMap(project_id, map_id);
   if (!loaded) {
@@ -453,6 +454,15 @@ bool SchedulerNode::setCurrentFloor(const std::string& project_id,
     current_map_id_ = map_id;
   }
   task_manager_.setCurrentMapContext(project_id, map_id, floor_id);
+  if (require_road_network_costmap_) {
+    std::lock_guard<std::mutex> lock(radar_lifecycle_mutex_);
+    if (lio_bridge_.readyForMap(project_id, map_id)) {
+      std::string map_error;
+      if (!publishNavigationMap(project_id, map_id, map_error)) {
+        ROS_WARN_STREAM("Navigation remains blocked after floor change: " << map_error);
+      }
+    }
+  }
   error = "ok";
   ROS_INFO_STREAM("Current floor set: project_id=" << project_id
                   << " map_id=" << map_id
@@ -533,6 +543,7 @@ bool SchedulerNode::startMappingSession(const std::string& project_id,
   chassis_.stopMotion();
   chassis_.setTaskEnabled(false);
   publishNavigationStop(3, "start_mapping");
+  invalidateNavigationMap();
   lio_bridge_.mappingSession(project_id, map_id, floor_id, session);
   if (!radar_.enterMappingMode()) {
     lio_bridge_.mappingSession("", "", "", "");
@@ -555,8 +566,9 @@ bool SchedulerNode::cancelMappingSession(const std::string& session) {
 
 bool SchedulerNode::enterRadarMappingMode() {
   std::lock_guard<std::mutex> lock(radar_lifecycle_mutex_);
-  return manualRadarChangeAllowed() && lio_bridge_.latestStatus().mapping_session_id.empty() &&
-      radar_.enterMappingMode();
+  if (!manualRadarChangeAllowed() || !lio_bridge_.latestStatus().mapping_session_id.empty()) return false;
+  invalidateNavigationMap();
+  return radar_.enterMappingMode();
 }
 
 bool SchedulerNode::enterRadarLocalizationMode() {

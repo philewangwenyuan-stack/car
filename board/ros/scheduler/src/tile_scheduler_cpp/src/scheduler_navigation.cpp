@@ -19,6 +19,9 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <tf2/utils.h>
 #include <std_srvs/Trigger.h>
+#include <ros/callback_queue.h>
+#include <std_msgs/Time.h>
+#include <actionlib_msgs/GoalID.h>
 
 namespace tile_scheduler_cpp {
 
@@ -50,68 +53,124 @@ void SchedulerNode::publishNavigationControlMode(
 
 bool SchedulerNode::publishNavigationMap(const std::string& project_id,
                                          const std::string& map_id,
-                                         std::string& error) {
+                                         std::string& error,
+                                         const geometry_msgs::Point* target,
+                                         bool wait_for_costmaps) {
   std::lock_guard<std::mutex> publish_lock(navigation_map_mutex_);
   if (project_id.empty() || map_id.empty()) {
     error = project_id.empty() ? "projectId is empty" : "mapId is empty";
     return false;
   }
 
+  nav_msgs::OccupancyGrid navigation_map;
   if (map_id == "LIVE_MAP") {
-    nav_msgs::OccupancyGrid live_map;
-    if (!lio_bridge_.latestMap(live_map)) {
+    if (!lio_bridge_.latestMap(navigation_map)) {
       error = "live map is not available";
       return false;
     }
-    map_service_.setRawMap(live_map);
+    map_service_.setRawMap(navigation_map);
     if (!map_service_.loadMap(project_id, "")) {
       error = "failed to select live map";
       return false;
     }
-  } else if (map_service_.activeProjectId() != project_id ||
-             map_service_.activeMapId() != map_id) {
-    if (!map_service_.loadMap(project_id, map_id)) {
-      error = "saved map is not available";
-      return false;
-    }
-  }
-
-  nav_msgs::OccupancyGrid navigation_map;
-  if (!map_service_.composeMap(navigation_map)) {
-    error = "source occupancy grid is not available";
+  } else if (!map_service_.readSavedGrid(project_id, map_id, navigation_map)) {
+    error = "saved map is not available";
     return false;
   }
   if (!applyNavigationConstraints(project_id, map_id, navigation_map, error)) return false;
 
-  if (!latest_path_.points.empty() &&
-      latest_path_.project_id == project_id &&
-      latest_path_.map_id == map_id) {
-    const auto& target = latest_path_.points.back().pose.position;
+  if (target) {
     const auto& info = navigation_map.info;
-    const int target_x = static_cast<int>(
-        std::floor((target.x - info.origin.position.x) / info.resolution));
-    const int target_y = static_cast<int>(
-        std::floor((target.y - info.origin.position.y) / info.resolution));
-    if (target_x < 0 || target_y < 0 ||
-        target_x >= static_cast<int>(info.width) || target_y >= static_cast<int>(info.height)) {
+    const double target_x = std::floor((target->x - info.origin.position.x) / info.resolution);
+    const double target_y = std::floor((target->y - info.origin.position.y) / info.resolution);
+    if (!std::isfinite(target_x) || !std::isfinite(target_y) ||
+        target_x < 0 || target_y < 0 || target_x >= info.width || target_y >= info.height) {
       error = "navigation target is outside the source occupancy grid";
       return false;
     }
     const int8_t target_occupancy = navigation_map.data[
-        static_cast<std::size_t>(target_y) * info.width + target_x];
+        static_cast<std::size_t>(target_y) * info.width + static_cast<std::size_t>(target_x)];
     if (target_occupancy < 0 || target_occupancy >= 50) {
       error = "navigation target is outside the road network or inside an obstacle";
       return false;
     }
   }
 
-  navigation_map.header.frame_id = "map";
-  navigation_map.header.stamp = ros::Time::now();
-  navigation_map_pub_.publish(navigation_map);
-  last_navigation_map_publish_time_ = navigation_map.header.stamp;
+  const auto stamp = publishNavigationGrid(navigation_map);
+  last_navigation_map_publish_time_ = ros::Time::now();
+  if (wait_for_costmaps && require_road_network_costmap_ &&
+      !waitForNavigationCostmaps(stamp, error)) return false;
   error = "ok";
   ROS_INFO_STREAM("Navigation constraint map published: topic=" << navigation_map_topic_
                   << " project_id=" << project_id << " map_id=" << map_id);
+  return true;
+}
+
+ros::Time SchedulerNode::publishNavigationGrid(nav_msgs::OccupancyGrid& grid) {
+  grid.header.frame_id = "map";
+  last_navigation_grid_stamp_ = std::max(ros::Time::now(), last_navigation_grid_stamp_ + ros::Duration(0, 1));
+  grid.header.stamp = last_navigation_grid_stamp_;
+  navigation_map_pub_.publish(grid);
+  return grid.header.stamp;
+}
+
+void SchedulerNode::invalidateNavigationMap() {
+  if (!require_road_network_costmap_) return;
+  std::lock_guard<std::mutex> lock(navigation_map_mutex_);
+  navigation_cancel_pub_.publish(actionlib_msgs::GoalID());
+  nav_msgs::OccupancyGrid blocked;
+  blocked.info.width = blocked.info.height = 1;
+  blocked.info.resolution = 0.10;
+  blocked.info.origin.orientation.w = 1.0;
+  blocked.data.push_back(100);
+  publishNavigationGrid(blocked);
+  last_navigation_map_publish_time_ = ros::Time();
+}
+
+bool SchedulerNode::waitForNavigationCostmaps(const ros::Time& stamp, std::string& error) {
+  // A private queue also works when called from the scheduler's ROS timer.
+  bool global_ready = false;
+  bool local_ready = false;
+  ros::CallbackQueue queue;
+  ros::NodeHandle listener(nh_);
+  listener.setCallbackQueue(&queue);
+  auto global = listener.subscribe<std_msgs::Time>("/move_base/global_costmap/static_layer/applied_map", 1,
+      [&](const std_msgs::Time::ConstPtr& applied) { global_ready = applied->data == stamp; });
+  auto local = listener.subscribe<std_msgs::Time>("/move_base/local_costmap/static_layer/applied_map", 1,
+      [&](const std_msgs::Time::ConstPtr& applied) { local_ready = applied->data == stamp; });
+  const auto deadline = ros::SteadyTime::now() + ros::WallDuration(3.0);
+  while (ros::ok() && !(global_ready && local_ready) && ros::SteadyTime::now() < deadline) {
+    queue.callAvailable(ros::WallDuration(0.02));
+  }
+  if (global_ready && local_ready) return true;
+  error = "导航未确认已应用当前路网地图";
+  return false;
+}
+
+bool SchedulerNode::prepareStandaloneNavigationMap(const geometry_msgs::PoseStamped& goal,
+                                                    std::string& error) {
+  if (!require_road_network_costmap_) return true;
+  const auto localization = lio_bridge_.latestStatus();
+  const auto& project = localization.localization_project_id;
+  const auto& map = localization.localization_map_id;
+  if (project.empty() || map.empty() || !lio_bridge_.readyForMap(project, map)) {
+    error = "单点导航需要当前地图和有效定位";
+    return false;
+  }
+  geometry_msgs::PoseStamped map_goal;
+  try {
+    auto source = goal;
+    source.header.stamp = ros::Time();
+    tf_buffer_.transform(source, map_goal, "map");
+  } catch (const tf2::TransformException& issue) {
+    error = std::string("navigation goal transform unavailable: ") + issue.what();
+    return false;
+  }
+  if (!publishNavigationMap(project, map, error, &map_goal.pose.position, true)) return false;
+  if (!lio_bridge_.readyForMap(project, map)) {
+    error = "等待路网地图期间定位已失效";
+    return false;
+  }
   return true;
 }
 
@@ -149,7 +208,6 @@ bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
   const double origin_y = navigation_map.info.origin.position.y;
   std::size_t road_cells = 0U;
   std::size_t blocked_cells = 0U;
-  std::size_t road_cleared_cells = 0U;
   std::size_t erased_cells = 0U;
 
   for (uint32_t row = 0; row < navigation_map.info.height; ++row) {
@@ -190,11 +248,6 @@ bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
             break;
           }
         }
-        if (allowed && navigation_map_clear_road_interior_ &&
-            navigation_map.data[index] != 0) {
-          navigation_map.data[index] = 0;
-          ++road_cleared_cells;
-        }
         if (allowed && inside_erase) {
           if (navigation_map.data[index] != 0) {
             navigation_map.data[index] = 0;
@@ -219,13 +272,9 @@ bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
                   << " size=" << navigation_map.info.width << "x"
                   << navigation_map.info.height
                   << " road_vertices=" << road_network.points.size()
-                  << " road_interior_mode="
-                  << (navigation_map_clear_road_interior_ ? "clear_to_free"
-                                                         : "preserve_source_grid")
                   << " obstacle_regions=" << obstacles.size()
                   << " erase_regions=" << erases.size()
                   << " crop_regions=" << crops.size()
-                  << " road_cleared_cells=" << road_cleared_cells
                   << " erased_cells=" << erased_cells
                   << " blocked_cells=" << blocked_cells);
   return true;
@@ -385,6 +434,11 @@ bool SchedulerNode::publishInElevatorGoal(double x,
   goal.pose.orientation.z = qz / norm;
   goal.pose.orientation.w = qw / norm;
   if (mpc_elevator_navigation_) {
+    std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
+    if (!radar_lock) {
+      error = "正在切图或重定位";
+      return false;
+    }
     const auto state = task_manager_.state();
     if (state == SchedulerState::Mapping || state == SchedulerState::Planning ||
         state == SchedulerState::Running || state == SchedulerState::Paused) {
@@ -415,6 +469,11 @@ bool SchedulerNode::publishInElevatorGoal(double x,
       tf_buffer_.transform(source_goal, map_goal, "map");
     } catch (const tf2::TransformException& issue) {
       error = std::string("in-elevator goal transform unavailable: ") + issue.what();
+      return false;
+    }
+    if (!prepareStandaloneNavigationMap(goal, error)) return false;
+    if (emergency_stop_active_.load()) {
+      error = "emergency stop is active";
       return false;
     }
     publishNavigationStop(0, "mqtt_in_elevator_goal");
@@ -507,6 +566,11 @@ bool SchedulerNode::publishNavigationGoal(double x,
   goal.pose.orientation.z = qz / norm;
   goal.pose.orientation.w = qw / norm;
 
+  if (!prepareStandaloneNavigationMap(goal, error)) return false;
+  if (emergency_stop_active_.load()) {
+    error = "emergency stop is active";
+    return false;
+  }
   publishNavigationControlMode(0, "mqtt_navigation_goal");
   publishNavigationStop(0, "mqtt_navigation_goal");
   chassis_.setTaskEnabled(true);

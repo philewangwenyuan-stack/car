@@ -225,7 +225,13 @@ private:
                                     const std::string& reason);
   bool publishNavigationMap(const std::string& project_id,
                             const std::string& map_id,
-                            std::string& error);
+                            std::string& error,
+                            const geometry_msgs::Point* target = nullptr,
+                            bool wait_for_costmaps = false);
+  void invalidateNavigationMap();
+  ros::Time publishNavigationGrid(nav_msgs::OccupancyGrid& grid);
+  bool waitForNavigationCostmaps(const ros::Time& stamp, std::string& error);
+  bool prepareStandaloneNavigationMap(const geometry_msgs::PoseStamped& goal, std::string& error);
   OperationState completedOperationState() const;
   enum class TransportPhase {
     None,
@@ -349,6 +355,7 @@ private:
 
   ros::Publisher path_pub_;
   ros::Publisher navigation_goal_pub_, navigation_route_pub_;
+  ros::Publisher navigation_cancel_pub_;
   ros::Publisher navigation_stop_pub_;
   ros::Publisher navigation_control_mode_pub_;
   ros::Publisher navigation_max_speed_pub_;
@@ -372,7 +379,7 @@ private:
   double navigation_max_speed_mps_{1.0};
   double navigation_max_speed_limit_mps_{3.0};
   double navigation_map_live_update_hz_{1.0};
-  bool navigation_map_clear_road_interior_{false};
+  bool require_road_network_costmap_{false};
   double navigation_base_speed_mps_{1.0};
   bool slowdown_limit_active_{false};
   double slowdown_limit_mps_{0.0};
@@ -388,6 +395,7 @@ private:
   mutable std::mutex navigation_control_mutex_;
   mutable std::mutex navigation_map_mutex_;
   ros::Time last_navigation_map_publish_time_;
+  ros::Time last_navigation_grid_stamp_;
   std::atomic<bool> emergency_stop_active_{false};
   std::atomic<int> navigation_control_mode_{1};
   mutable std::mutex transport_mutex_;

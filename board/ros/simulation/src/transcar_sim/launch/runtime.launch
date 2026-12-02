@@ -71,6 +71,7 @@
       <arg name="plc_port" value="$(eval 1502 if arg('mode') == 'sim' else 502)"/>
       <arg name="lio_mode" value="$(arg lio_mode)"/>
       <arg name="mpc_elevator_navigation" value="$(arg navigation)"/>
+      <arg name="require_road_network_costmap" value="$(arg navigation)"/>
       <arg name="lio_map_dir" value="$(arg map_directory)"/>
       <arg name="lio_map_relative_dir" value="$(arg map_relative_dir)"/>
       <arg name="lio_map_name" value="loc_$(arg map_name).pcd"/>
@@ -83,6 +84,8 @@
         <arg name="mpc_timing" value="$(arg mpc_timing)"/>
         <arg name="carlike_maneuvers" value="$(eval arg('mode') == 'sim' and arg('offline'))"/>
         <arg name="wheel_feedback_topic" value="$(eval '/sim/joint_states' if arg('mode') == 'sim' else '')"/>
+        <arg name="navigation_map_topic" value="/tile_navigation_map"/>
+        <arg name="require_road_network" value="true"/>
       </include>
       <include file="$(find local_planner)/launch/local_planner.launch">
         <arg name="mpc_elevator_navigation" value="true"/>

@@ -37,6 +37,7 @@
  *         David V. Lu!!
  *********************************************************************/
 #include <costmap_2d/static_layer.h>
+#include <std_msgs/Time.h>
 #include <costmap_2d/costmap_math.h>
 #include <pluginlib/class_list_macros.hpp>
 #include <tf2/convert.h>
@@ -70,6 +71,13 @@ void StaticLayer::onInitialize()
   nh.param("map_topic", map_topic, std::string("map"));
   nh.param("first_map_only", first_map_only_, false);
   nh.param("subscribe_to_updates", subscribe_to_updates_, false);
+  nh.param("block_outside_map", block_outside_map_, false);
+  bool report_applied_map = false;
+  nh.param("report_applied_map", report_applied_map, false);
+  if (report_applied_map) {
+    applied_map_pub_ = nh.advertise<std_msgs::Time>("applied_map", 1, true);
+    applied_map_stamp_ = ros::Time();
+  }
 
   nh.param("track_unknown_space", track_unknown_space_, true);
   nh.param("use_maximum", use_maximum_, false);
@@ -171,6 +179,7 @@ void StaticLayer::incomingMap(const nav_msgs::OccupancyGridConstPtr& new_map)
 
   // resize costmap if size, resolution or origin do not match
   Costmap2D* master = layered_costmap_->getCostmap();
+  boost::unique_lock<Costmap2D::mutex_t> lock(*master->getMutex());
   if (!layered_costmap_->isRolling() &&
       (master->getSizeInCellsX() != size_x ||
        master->getSizeInCellsY() != size_y ||
@@ -208,6 +217,7 @@ void StaticLayer::incomingMap(const nav_msgs::OccupancyGridConstPtr& new_map)
     }
   }
   map_frame_ = new_map->header.frame_id;
+  received_map_stamp_ = new_map->header.stamp;
 
   // we have a new map, update full size of map
   x_ = y_ = 0;
@@ -278,6 +288,16 @@ void StaticLayer::updateBounds(double robot_x, double robot_y, double robot_yaw,
 
   useExtraBounds(min_x, min_y, max_x, max_y);
 
+  if (layered_costmap_->isRolling() && block_outside_map_)
+  {
+    const auto* master = layered_costmap_->getCostmap();
+    *min_x = std::min(*min_x, master->getOriginX());
+    *min_y = std::min(*min_y, master->getOriginY());
+    *max_x = std::max(*max_x, master->getOriginX() + master->getSizeInCellsX() * master->getResolution());
+    *max_y = std::max(*max_y, master->getOriginY() + master->getSizeInCellsY() * master->getResolution());
+    return;
+  }
+
   double wx, wy;
 
   mapToWorld(x_, y_, wx, wy);
@@ -340,8 +360,20 @@ void StaticLayer::updateCosts(costmap_2d::Costmap2D& master_grid, int min_i, int
           else
             master_grid.setCost(i, j, std::max(getCost(mx, my), master_grid.getCost(i, j)));
         }
+        else if (block_outside_map_)
+        {
+          master_grid.setCost(i, j, LETHAL_OBSTACLE);
+        }
       }
     }
+  }
+  // The layered costmap holds its master mutex until the complete update finishes.
+  if (applied_map_pub_ && !received_map_stamp_.isZero() && received_map_stamp_ != applied_map_stamp_)
+  {
+    std_msgs::Time applied;
+    applied.data = received_map_stamp_;
+    applied_map_pub_.publish(applied);
+    applied_map_stamp_ = received_map_stamp_;
   }
 }
 

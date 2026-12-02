@@ -6,6 +6,18 @@ odom_topic: /lio/odom
 # 10 度时分别贡献 1 个归一化不确定度；质量 = 100 / (1 + 两项之和)。
 localization_quality_position_reference_m: 0.1
 localization_quality_heading_reference_deg: 10.0
+# 初始值参考 Grinder。使用本车实测录包复核后再调整。
+lio_registration_gate_enabled: true
+lio_registration_stable_frames: 5
+lio_registration_bad_frames: 15
+lio_registration_max_age_sec: 1.0
+lio_registration_fitness_max_m2: 0.05
+lio_registration_inlier_min: 0.4
+lio_registration_correspondences_min: 300
+lio_registration_xy_variance_max: 0.01
+lio_registration_yaw_variance_max: 0.00274
+lio_registration_pose_jump_m: 0.20
+lio_registration_yaw_jump_rad: 0.1745
 # TileCarrier keeps maps, previews, paths and robot heading in the original map frame.
 # No alignment/app rotation is applied; SL-Link rotation fields are always zero.
 
@@ -42,7 +54,6 @@ out_elevator_trigger_service: /out_elevator/trigger
 navigation_map_topic: /tile_navigation_map
 # false：保留路网内原始栅格（默认）；true：路网内原始占用和未知栅格全部清为可通行。
 # 无论该参数取值如何，障碍区、擦除区和裁剪区都继续按各自规则生效。
-navigation_map_clear_road_interior: true
 # LIVE_MAP 任务运行期间的约束地图刷新频率；历史地图仅在发送目标点前发布。
 navigation_map_live_update_hz: 1.0
 # 连续多个调度周期判断结果一致后才切换减速状态，避免边界抖动。
