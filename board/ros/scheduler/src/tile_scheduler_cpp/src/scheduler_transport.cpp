@@ -94,6 +94,16 @@ bool SchedulerNode::validateTransportTask(const TaskConfig& task, std::string& e
       error = "route waypoints must be enabled and ordered by the departure and arrival maps";
       return false;
     }
+    const auto valid_stops = [](const auto& stops, const auto& waypoints) {
+      return std::all_of(stops.begin(), stops.end(), [&](const auto& id) {
+        return std::find(waypoints.begin(), waypoints.end(), id) != waypoints.end();
+      });
+    };
+    if (!valid_stops(target.outbound_stop_waypoint_ids, target.outbound_waypoint_ids) ||
+        !valid_stops(target.return_stop_waypoint_ids, target.return_waypoint_ids)) {
+      error = "定姿停车点必须属于对应方向的途经点列表";
+      return false;
+    }
     if (point.map_id != loading.map_id) {
       if (!elevator_.enabled()) {
         ParkingPointBinding loading_parking;
@@ -112,22 +122,9 @@ bool SchedulerNode::validateTransportTask(const TaskConfig& task, std::string& e
       bool matching_elevator = false;
       for (const auto& source : task.parking_points) {
         if (source.map_id != loading.map_id) continue;
-        const std::string source_device =
-            elevatorDeviceForParkingBinding(task, source);
         for (const auto& destination : task.parking_points) {
           if (destination.map_id != point.map_id) continue;
-          const std::string destination_device =
-              elevatorDeviceForParkingBinding(task, destination);
-          const bool configured_route = !source.exit_point_id.empty() ||
-                                        !destination.exit_point_id.empty();
-          if (configured_route && (source_device != destination_device ||
-              source.exit_point_id.empty() || destination.exit_point_id.empty())) continue;
-          if (!source_device.empty() &&
-              !destination_device.empty() &&
-              !source.elevator_floor.empty() &&
-              !destination.elevator_floor.empty() &&
-              source.enter_goal.configured &&
-              destination.enter_goal.configured) {
+          if (matchesElevatorPair(task, source, destination)) {
             matching_elevator = true;
             break;
           }
@@ -163,19 +160,11 @@ bool SchedulerNode::validateTransportTask(const TaskConfig& task, std::string& e
   return true;
 }
 
-bool SchedulerNode::configureTransportTask(const TaskConfig& task, std::string& error) {
-  {
-    std::lock_guard<std::mutex> lock(elevator_mutex_);
-    if (elevator_cabin_may_be_occupied_ && elevator_task_id_ > 0) {
-      error = "车辆可能仍在电梯内，请先处理当前乘梯任务";
-      return false;
-    }
-  }
-  TaskConfig resolved_task = task;
-  for (auto& binding : resolved_task.parking_points) {
-    populateElevatorGoalsFromPoints(resolved_task, binding);
+void SchedulerNode::resolveTransportBindings(TaskConfig& task) const {
+  for (auto& binding : task.parking_points) {
+    populateElevatorGoalsFromPoints(task, binding);
     const std::string floor_name =
-        map_service_.mapFloorName(resolved_task.project_id, binding.map_id);
+        map_service_.mapFloorName(task.project_id, binding.map_id);
     if (!floor_name.empty()) {
       if (!binding.elevator_floor.empty() &&
           binding.elevator_floor != floor_name) {
@@ -187,7 +176,25 @@ bool SchedulerNode::configureTransportTask(const TaskConfig& task, std::string& 
       binding.elevator_floor = floor_name;
     }
   }
-  if (!validateTransportTask(resolved_task, error)) return false;
+}
+
+bool SchedulerNode::preflightTransportTask(TaskConfig task, std::string& error) const {
+  resolveTransportBindings(task);
+  return validateTransportTask(task, error) && validateTransportRoutes(task, error);
+}
+
+bool SchedulerNode::configureTransportTask(const TaskConfig& task, std::string& error) {
+  {
+    std::lock_guard<std::mutex> lock(elevator_mutex_);
+    if (elevator_cabin_may_be_occupied_ && elevator_task_id_ > 0) {
+      error = "车辆可能仍在电梯内，请先处理当前乘梯任务";
+      return false;
+    }
+  }
+  TaskConfig resolved_task = task;
+  resolveTransportBindings(resolved_task);
+  if (!validateTransportTask(resolved_task, error) ||
+      !validateTransportRoutes(resolved_task, error)) return false;
   cancelElevatorWorkflow(true);
   TaskPoint loading;
   task_points_.get(resolved_task.project_id, resolved_task.loading_point_id, loading);
@@ -298,6 +305,18 @@ void SchedulerNode::populateElevatorGoalsFromPoints(
                   << " enter_y=" << binding.enter_goal.pose.y);
 }
 
+bool SchedulerNode::matchesElevatorPair(const TaskConfig& task,
+                                       const ParkingPointBinding& source,
+                                       const ParkingPointBinding& target) const {
+  const auto source_device = elevatorDeviceForParkingBinding(task, source);
+  const auto target_device = elevatorDeviceForParkingBinding(task, target);
+  if (source_device.empty() || target_device.empty() ||
+      source.elevator_floor.empty() || target.elevator_floor.empty() ||
+      !source.enter_goal.configured || !target.enter_goal.configured) return false;
+  return (source.exit_point_id.empty() && target.exit_point_id.empty()) ||
+      (source_device == target_device && !source.exit_point_id.empty() && !target.exit_point_id.empty());
+}
+
 bool SchedulerNode::selectElevatorForTransfer(
     const TaskConfig& task,
     const std::string& source_map,
@@ -317,16 +336,8 @@ bool SchedulerNode::selectElevatorForTransfer(
     const std::string source_device = device_for(source);
     if (source_device.empty()) continue;
     for (const auto& target : task.parking_points) {
-      if (target.map_id != target_map) continue;
+      if (target.map_id != target_map || !matchesElevatorPair(task, source, target)) continue;
       const std::string target_device = device_for(target);
-      if (target_device.empty()) continue;
-      if ((!source.exit_point_id.empty() || !target.exit_point_id.empty()) &&
-          (source_device != target_device || !source.enter_goal.configured ||
-           !target.enter_goal.configured || source.exit_point_id.empty() ||
-           target.exit_point_id.empty())) continue;
-      if (!source.enter_goal.configured) {
-        continue;
-      }
       TaskPoint parking;
       if (!task_points_.get(task.project_id, source.point_id, parking) ||
           !parking.enabled) {
@@ -1145,7 +1156,7 @@ bool SchedulerNode::prepareDeliveryLeg(const std::string& map_id,
                                        std::string& error) {
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    pending_waypoint_ids_.clear();
+    pending_waypoints_.clear();
     next_waypoint_index_ = 0;
     waypoint_final_point_id_ = point_id;
     waypoint_final_phase_ = phase;
@@ -1154,6 +1165,7 @@ bool SchedulerNode::prepareDeliveryLeg(const std::string& map_id,
       const bool returning = phase == TransportPhase::ToLoading ||
                              phase == TransportPhase::ToParkingForLoading;
       const auto& ids = returning ? delivery.return_waypoint_ids : delivery.outbound_waypoint_ids;
+      const auto& stops = returning ? delivery.return_stop_waypoint_ids : delivery.outbound_stop_waypoint_ids;
       for (const auto& id : ids) {
         TaskPoint point;
         if (!task_points_.get(transport_task_.project_id, id, point) ||
@@ -1161,33 +1173,63 @@ bool SchedulerNode::prepareDeliveryLeg(const std::string& map_id,
           error = "route waypoint is unavailable: " + id;
           return false;
         }
-        if (point.map_id == map_id) pending_waypoint_ids_.push_back(id);
+        if (point.map_id == map_id) {
+          pending_waypoints_.emplace_back(id, std::find(stops.begin(), stops.end(), id) != stops.end());
+        }
       }
     }
   }
   return prepareNextWaypoint(error);
 }
 
+namespace {
+geometry_msgs::PoseStamped waypointPose(const TaskPoint& point) {
+  geometry_msgs::PoseStamped pose;
+  pose.header.frame_id = "map";
+  pose.header.stamp = ros::Time::now();
+  pose.pose.position.x = point.pose.x;
+  pose.pose.position.y = point.pose.y;
+  pose.pose.orientation.z = std::sin(point.pose.theta * 0.5);
+  pose.pose.orientation.w = std::cos(point.pose.theta * 0.5);
+  return pose;
+}
+}  // namespace
+
 bool SchedulerNode::prepareNextWaypoint(std::string& error) {
   std::string map_id, point_id;
+  std::vector<geometry_msgs::PoseStamped> vias;
   TransportPhase phase;
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
     map_id = current_map_id_;
     phase = waypoint_final_phase_;
     point_id = waypoint_final_point_id_;
-    if (next_waypoint_index_ < pending_waypoint_ids_.size()) {
-      phase = TransportPhase::ToWaypoint;
-      point_id = pending_waypoint_ids_[next_waypoint_index_++];
+    auto next = next_waypoint_index_;
+    while (next < pending_waypoints_.size()) {
+      const auto& waypoint = pending_waypoints_[next++];
+      if (waypoint.second) {
+        phase = TransportPhase::ToWaypoint;
+        point_id = waypoint.first;
+        break;
+      }
+      TaskPoint point;
+      if (!task_points_.get(transport_task_.project_id, waypoint.first, point) ||
+          !point.enabled || point.type != "waypoint" || point.map_id != map_id) {
+        error = "经过点已变化或不可用：" + waypoint.first;
+        return false;
+      }
+      vias.push_back(waypointPose(point));
     }
+    next_waypoint_index_ = next;
   }
-  return prepareTransportGoal(map_id, point_id, phase, error);
+  return prepareTransportGoal(map_id, point_id, phase, error, vias);
 }
 
 bool SchedulerNode::prepareTransportGoal(const std::string& map_id,
                                          const std::string& target_point_id,
                                          TransportPhase phase,
-                                         std::string& error) {
+                                         std::string& error,
+                                         const std::vector<geometry_msgs::PoseStamped>& vias) {
   TaskConfig task;
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
@@ -1195,25 +1237,21 @@ bool SchedulerNode::prepareTransportGoal(const std::string& map_id,
   }
   TaskPoint target;
   if (!task_points_.get(task.project_id, target_point_id, target) ||
-      !target.enabled || target.map_id != map_id) {
+      !target.enabled || target.map_id != map_id ||
+      (phase == TransportPhase::ToWaypoint && target.type != "waypoint")) {
     error = "transport target point is unavailable or does not match mapId";
     return false;
   }
 
-  geometry_msgs::PoseStamped goal;
-  goal.header.frame_id = "map";
-  goal.header.stamp = ros::Time::now();
-  goal.pose.position.x = target.pose.x;
-  goal.pose.position.y = target.pose.y;
-  const double yaw = target.pose.theta;
-  goal.pose.orientation.z = std::sin(yaw * 0.5);
-  goal.pose.orientation.w = std::cos(yaw * 0.5);
+  const auto goal = waypointPose(target);
 
   latest_path_ = PlannedPath();
   latest_path_.project_id = task.project_id;
   latest_path_.task_id = task.task_id;
   latest_path_.map_id = map_id;
   latest_path_.stamp = goal.header.stamp;
+  latest_path_.continuous_waypoints = !vias.empty();
+  latest_path_.points = vias;
   latest_path_.points.push_back(goal);
   task.map_id = map_id;
   task_manager_.setTaskConfig(task);
@@ -1227,6 +1265,7 @@ bool SchedulerNode::prepareTransportGoal(const std::string& map_id,
   ROS_INFO_STREAM("Transport target prepared without scheduler path planning: task_id="
                   << task.task_id << " map_id=" << map_id
                   << " point_id=" << target_point_id
+                  << " transit_points=" << vias.size()
                   << " x=" << target.pose.x << " y=" << target.pose.y);
   error = "ok";
   return true;

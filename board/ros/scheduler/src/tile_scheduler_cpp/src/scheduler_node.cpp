@@ -83,6 +83,7 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   path_pub_ = nh_.advertise<nav_msgs::Path>("/grinder/GlobalPlanner/plan", 1, true);
   navigation_goal_pub_ = nh_.advertise<geometry_msgs::PoseStamped>(
       navigation_goal_topic_, 1, false);
+  navigation_route_pub_ = nh_.advertise<nav_msgs::Path>("/move_base_simple/route", 1, false);
   navigation_stop_pub_ = nh_.advertise<std_msgs::Int8>(navigation_stop_topic_, 1, true);
   navigation_control_mode_pub_ = nh_.advertise<std_msgs::Int8>(
       navigation_control_mode_topic_, 1, true);

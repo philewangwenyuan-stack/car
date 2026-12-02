@@ -359,11 +359,9 @@ bool SchedulerNode::startPlannedPath() {
     chassis_.setTaskEnabled(false);
     return false;
   }
-  bool pass_through;
   bool elevator_maneuver;
   {
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    pass_through = transport_task_active_ && transport_phase_ == TransportPhase::ToWaypoint;
     elevator_maneuver = mpc_elevator_navigation_ && transport_task_active_ &&
         (transport_phase_ == TransportPhase::EnteringElevator ||
          transport_phase_ == TransportPhase::ToElevatorExit);
@@ -372,12 +370,35 @@ bool SchedulerNode::startPlannedPath() {
     task_manager_.planningFailed("elevator_navigation_unavailable");
     return false;
   }
+  if (latest_path_.continuous_waypoints &&
+      (elevator_maneuver || navigation_route_pub_.getNumSubscribers() == 0U)) {
+    task_manager_.planningFailed("continuous_waypoint_navigation_unavailable");
+    return false;
+  }
   publishNavigationControlMode(0, "task_started");
   publishNavigationStop(0, "task_started");
   chassis_.setTaskEnabled(true);
   navigation_retry_used_ = false;
-  task_manager_.start(latest_path_, pass_through);
+  task_manager_.start(latest_path_);
   task_manager_.setOperationState(elevator_maneuver ? OperationState::Parking : OperationState::Transporting);
+  if (publishPlannedGoal(elevator_maneuver)) return true;
+  pauseTask("navigation_target_publisher_unavailable");
+  return false;
+}
+
+bool SchedulerNode::publishPlannedGoal(bool elevator_maneuver, std::size_t first_goal) {
+  if (first_goal >= latest_path_.points.size()) return false;
+  if (latest_path_.continuous_waypoints && first_goal + 1 < latest_path_.points.size()) {
+    if (elevator_maneuver || navigation_route_pub_.getNumSubscribers() == 0U) return false;
+    nav_msgs::Path route;
+    route.header.frame_id = "map";
+    route.header.stamp = ros::Time::now();
+    route.poses.assign(latest_path_.points.begin() + first_goal, latest_path_.points.end());
+    navigation_route_pub_.publish(route);
+    ROS_INFO_STREAM("Continuous waypoint route published: task_id=" << latest_path_.task_id
+                    << " map_id=" << latest_path_.map_id << " transit_points=" << route.poses.size() - 1);
+    return true;
+  }
   geometry_msgs::PoseStamped goal = latest_path_.points.back();
   goal.header.stamp = ros::Time::now();
   const auto& goal_pub = elevator_maneuver ? in_elevator_goal_pub_ : navigation_goal_pub_;
@@ -425,24 +446,30 @@ bool SchedulerNode::resumePausedTransportTarget(std::string& error) {
     error = "navigation map unavailable: " + navigation_map_error;
     return false;
   }
+  const auto first_goal = task_manager_.currentGoalIndex();
+  if (latest_path_.continuous_waypoints && first_goal + 1 < latest_path_.points.size() &&
+      navigation_route_pub_.getNumSubscribers() == 0U) {
+    error = "continuous_waypoint_navigation_unavailable";
+    return false;
+  }
   publishNavigationControlMode(0, "task_continued");
   publishNavigationStop(0, "task_continued");
 
   chassis_.setTaskEnabled(true);
   task_manager_.resumeRunning(paused_state, "");
-  geometry_msgs::PoseStamped goal = latest_path_.points.back();
-  goal.header.stamp = ros::Time::now();
-  navigation_goal_pub_.publish(goal);
+  if (!publishPlannedGoal(false, first_goal)) {
+    error = "navigation_target_publisher_unavailable";
+    pauseTask(error);
+    return false;
+  }
   error = "resumed";
-  ROS_INFO_STREAM("Paused transport task resumed: topic=" << navigation_goal_topic_
-                  << " task_id=" << latest_path_.task_id
+  ROS_INFO_STREAM("Paused transport task resumed: task_id=" << latest_path_.task_id
                   << " map_id=" << latest_path_.map_id
                   << " operation_state="
                   << (paused_state == OperationState::ReturningToLoading
                           ? "returning_to_loading"
                           : "transporting")
-                  << " x=" << goal.pose.position.x
-                  << " y=" << goal.pose.position.y);
+                  << " remaining_targets=" << latest_path_.points.size() - first_goal);
   return true;
 }
 

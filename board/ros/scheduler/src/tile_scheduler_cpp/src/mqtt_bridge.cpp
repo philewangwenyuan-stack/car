@@ -2690,7 +2690,8 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
     return;
   }
 
-  if (topic.find("/task/config") != std::string::npos) {
+  const bool task_preflight = topic + "/reply" == commandResponseTopic(dev_code_, "task/preflight");
+  if (task_preflight || topic.find("/task/config") != std::string::npos) {
     TaskConfig task;
     task.project_id = jsonStringField(payload, "projectId");
     task.task_id = jsonStringField(payload, "taskId");
@@ -2721,6 +2722,8 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
       target.repeat = static_cast<int>(jsonNumberField(object, "repeat", 1.0));
       target.outbound_waypoint_ids = jsonStringArrayField(object, "outboundWaypointIds");
       target.return_waypoint_ids = jsonStringArrayField(object, "returnWaypointIds");
+      target.outbound_stop_waypoint_ids = jsonStringArrayField(object, "outboundStopWaypointIds");
+      target.return_stop_waypoint_ids = jsonStringArrayField(object, "returnStopWaypointIds");
       task.unloading_targets.push_back(target);
     }
     for (const auto& object : jsonObjectArrayField(payload, "parkingPoints")) {
@@ -2751,6 +2754,39 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
     std::string message;
     const bool transport_task = !task.loading_point_id.empty() || !task.unloading_targets.empty();
     const bool has_project = !task.project_id.empty();
+    if (task_preflight) {
+      const auto reply_topic = commandResponseTopic(dev_code_, "task/preflight");
+      const std::string identity = "\"projectId\":\"" + escapeJson(task.project_id) +
+          "\",\"taskId\":\"" + escapeJson(task.task_id) + "\",\"supportsWaypointStops\":true";
+      if (!has_project || !transport_task) {
+        publishEnvelope(reply_topic, resultPayload(false, "缺少项目或运输任务定义", identity));
+        return;
+      }
+      std::lock_guard<std::mutex> lock(project_transfer_mutex_);
+      if (project_transfer_running_) {
+        publishEnvelope(reply_topic, resultPayload(false, "车辆正在同步项目或校验路线，请稍后重试", identity));
+        return;
+      }
+      if (project_transfer_thread_.joinable()) project_transfer_thread_.join();
+      project_transfer_thread_ = std::thread([this, task, reply_topic, identity,
+                                              request_id = command_request_id]() {
+        command_request_id = request_id;
+        std::string error;
+        bool valid = false;
+        try {
+          valid = scheduler_.preflightTransportTask(task, error);
+        } catch (const std::exception& exception) {
+          ROS_ERROR_STREAM("Transport preflight failed: " << exception.what());
+          error = "车辆无法完成路线预检，请检查地图和导航配置";
+        }
+        publishEnvelope(reply_topic, resultPayload(valid, error, identity));
+        command_request_id.clear();
+        std::lock_guard<std::mutex> finished_lock(project_transfer_mutex_);
+        project_transfer_running_ = false;
+      });
+      project_transfer_running_ = true;
+      return;
+    }
     const bool planned = has_project && (transport_task
         ? scheduler_.configureTransportTask(task, message)
         : scheduler_.requestPlan(task));

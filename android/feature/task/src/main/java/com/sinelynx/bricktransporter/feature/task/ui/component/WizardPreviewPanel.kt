@@ -61,10 +61,12 @@ internal fun StepTotalPreviewPanel(
         val item = uiState.pointsByMapId[mapId].orEmpty().firstOrNull { it.id == id }
         return item?.let { "${it.mapName} · ${it.name}" } ?: id
     }
-    fun route(from: PointItem, to: PointItem, ids: List<String>): String = buildList {
+    fun waypoint(mapId: String, id: String, stops: List<String>): String =
+        point(mapId, id) + if (id in stops) "（定姿停车）" else "（经过）"
+    fun route(from: PointItem, to: PointItem, ids: List<String>, stops: List<String>): String = buildList {
         add(point(from.mapId, from.id))
         addAll(ids.filter { id -> uiState.pointsByMapId[from.mapId].orEmpty().any { it.id == id } }
-            .map { point(from.mapId, it) })
+            .map { waypoint(from.mapId, it, stops) })
         val source = bindings[from.mapId]
         val target = bindings[to.mapId]
         if (from.mapId != to.mapId && source != null && target != null) {
@@ -74,7 +76,7 @@ internal fun StepTotalPreviewPanel(
             if (showCabinDetails) add("轿厢内定位 · ${point(to.mapId, target.elevatorPointId)}")
             add(point(to.mapId, target.exitPointId))
             addAll(ids.filter { id -> uiState.pointsByMapId[to.mapId].orEmpty().any { it.id == id } }
-                .map { point(to.mapId, it) })
+                .map { waypoint(to.mapId, it, stops) })
         }
         add(point(to.mapId, to.id))
     }.joinToString(" → ")
@@ -195,9 +197,9 @@ internal fun StepTotalPreviewPanel(
                 uiState.destPoints.forEach { config ->
                     val destination = getPointsForMap(config.mapId).firstOrNull { it.id == config.pointId }
                         ?: return@forEach
-                    Text("去程  ${route(selectedStartPoint, destination, config.outboundWaypointIds)}",
+                    Text("去程  ${route(selectedStartPoint, destination, config.outboundWaypointIds, config.outboundStopWaypointIds)}",
                         color = PreviewTextColor, fontSize = 13.sp)
-                    Text("返程  ${route(destination, selectedStartPoint, config.returnWaypointIds)}",
+                    Text("返程  ${route(destination, selectedStartPoint, config.returnWaypointIds, config.returnStopWaypointIds)}",
                         color = PreviewTextColor, fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(12.dp))
                 }

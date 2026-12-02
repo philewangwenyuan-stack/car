@@ -53,6 +53,7 @@
 #include <costmap_2d/costmap_2d.h>
 #include <nav_msgs/GetPlan.h>
 #include <nav_msgs/Odometry.h>
+#include <nav_msgs/Path.h>
 #include <sensor_msgs/JointState.h>
 
 #include <pluginlib/class_loader.hpp>
@@ -129,6 +130,7 @@ namespace move_base {
        * @return  True if planning succeeds, false otherwise
        */
       bool makePlan(const geometry_msgs::PoseStamped& goal, std::vector<geometry_msgs::PoseStamped>& plan,
+                    const std::vector<geometry_msgs::PoseStamped>& vias,
                     bool prefer_maneuver, bool docking);
 
       /**
@@ -168,6 +170,8 @@ namespace move_base {
       void updateManeuverStationary(const ros::Time& stamp, bool stationary);
 
       void goalCB(const geometry_msgs::PoseStamped::ConstPtr& goal);
+      void routeCB(const nav_msgs::Path::ConstPtr& route);
+      bool acceptRoute(const geometry_msgs::PoseStamped& goal);
 
       void planThread();
 
@@ -207,7 +211,7 @@ namespace move_base {
       uint32_t planning_retries_;
       double conservative_reset_dist_, clearing_radius_;
       ros::Publisher current_goal_pub_, vel_pub_, action_goal_pub_, recovery_status_pub_;
-      ros::Subscriber goal_sub_;
+      ros::Subscriber goal_sub_, route_sub_;
       ros::ServiceServer make_plan_srv_, clear_costmaps_srv_;
       bool shutdown_costmaps_, clearing_rotation_allowed_, recovery_behavior_enabled_;
       bool make_plan_clear_costmap_, make_plan_add_unreachable_goal_;
@@ -255,6 +259,9 @@ namespace move_base {
       boost::recursive_mutex planner_mutex_;
       boost::condition_variable_any planner_cond_;
       geometry_msgs::PoseStamped planner_goal_;
+      std::vector<geometry_msgs::PoseStamped> planner_vias_, pending_vias_;
+      ros::Time pending_route_stamp_;
+      double route_waypoint_radius_{0.30};
       boost::thread* planner_thread_;
 
 

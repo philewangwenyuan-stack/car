@@ -87,6 +87,8 @@ data class DestPointConfig(
     val count: Int = 1,
     val outboundWaypointIds: List<String> = emptyList(),
     val returnWaypointIds: List<String> = emptyList(),
+    val outboundStopWaypointIds: List<String> = emptyList(),
+    val returnStopWaypointIds: List<String> = emptyList(),
 )
 
 enum class TaskSubmissionState { Idle, Submitting, Success, Failure }
@@ -795,13 +797,13 @@ class NewTaskWizardViewModel @Inject constructor(
     fun getPointsForMap(mapId: String): List<PointItem> =
         _uiState.value.pointsByMapId[mapId].orEmpty().filter { it.type == POINT_TYPE_UNLOADING }
 
-    fun updateWaypoints(configId: String, returning: Boolean, ids: List<String>) {
+    fun updateWaypoints(configId: String, returning: Boolean, ids: List<String>, stopIds: List<String>) {
         _uiState.update { state ->
             state.copy(destPoints = state.destPoints.map { item ->
                 when {
                     item.id != configId -> item
-                    returning -> item.copy(returnWaypointIds = ids)
-                    else -> item.copy(outboundWaypointIds = ids)
+                    returning -> item.copy(returnWaypointIds = ids, returnStopWaypointIds = ids.filter { it in stopIds })
+                    else -> item.copy(outboundWaypointIds = ids, outboundStopWaypointIds = ids.filter { it in stopIds })
                 }
             })
         }
@@ -876,6 +878,8 @@ class NewTaskWizardViewModel @Inject constructor(
                 pointId = config.pointId, mapId = config.mapId, repeat = config.count,
                 outboundWaypointIds = config.outboundWaypointIds,
                 returnWaypointIds = config.returnWaypointIds,
+                outboundStopWaypointIds = config.outboundStopWaypointIds,
+                returnStopWaypointIds = config.returnStopWaypointIds,
             )
         }
         val parkingPointsDef = resolveTaskParkingPoints(state, requireExitPoints = true).getOrThrow()
@@ -950,6 +954,9 @@ class NewTaskWizardViewModel @Inject constructor(
                         ).getOrThrow()
                     }
                     workspace = prepared.directory
+                    measureTaskSaveStep("preflightTaskRoutes") {
+                        messageGateway.preflightTask(assignedDeviceIds.toSet(), taskDef).getOrThrow()
+                    }
                     val indexFile = measureTaskSaveStep("mergeTaskIndex") {
                         projectIndexEditor.mergeTaskAndWrite(workspace!!, taskDef).getOrThrow()
                     }

@@ -316,6 +316,8 @@ internal class ProjectIndexParser {
         var repeat = 1
         var outbound = emptyList<String>()
         var returning = emptyList<String>()
+        var outboundStops = emptyList<String>()
+        var returnStops = emptyList<String>()
         reader.readObjectFields { field ->
             when (field) {
                 "pointId" -> pointId = reader.nextScalarString()
@@ -323,11 +325,13 @@ internal class ProjectIndexParser {
                 "repeat" -> repeat = reader.nextIntOrDefault(1)
                 "outboundWaypointIds" -> outbound = reader.readStringList()
                 "returnWaypointIds" -> returning = reader.readStringList()
+                "outboundStopWaypointIds" -> outboundStops = reader.readStringList()
+                "returnStopWaypointIds" -> returnStops = reader.readStringList()
                 else -> reader.skipValue()
             }
         }
         return if (pointId.isNotBlank() && mapId.isNotBlank()) {
-            TaskUnloadingPointDefinition(pointId, mapId, repeat, outbound, returning)
+            TaskUnloadingPointDefinition(pointId, mapId, repeat, outbound, returning, outboundStops, returnStops)
         } else null
     }
 

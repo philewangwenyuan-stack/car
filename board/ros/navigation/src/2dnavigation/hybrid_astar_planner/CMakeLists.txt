@@ -19,12 +19,7 @@ find_package(catkin REQUIRED COMPONENTS
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES ${PROJECT_NAME}
-  geometry_msgs
-  pluginlib
-  roscpp
-  nav_core
-  tf2_ros
-  ompl
+  CATKIN_DEPENDS geometry_msgs pluginlib costmap_2d roscpp nav_core tf2_ros
 )
 
 include_directories(
@@ -68,4 +63,7 @@ install(TARGETS ${PROJECT_NAME}
 
 install(FILES hybrid_astar_planner_plugin.xml
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+)
+install(FILES include/hybrid_astar_planner/pose_preflight.h
+    DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
 )

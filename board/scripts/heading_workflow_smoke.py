@@ -384,9 +384,9 @@ try:
                    poses={pid: dict(x=x, y=y, heading_deg=h) for pid, _, x, y, h in goals})
         for pid,typ,x,y,h in goals:
             command('point/upsert',dict(projectId=project,mapId=map_id,pointId=pid,type=typ,x=x,y=y,headingDeg=h))
+        command('roadNetwork/set',dict(projectId=project,mapId=map_id,points=[dict(x=x,y=y) for x,y in [(-4,-7),(10,-7),(10,4),(-4,4)]]))
         command('task/config',dict(projectId=project,taskId='heading_task',mapId=map_id,
             loadingPointId='load',unloadingPoints=[dict(pointId='unload',repeat=1)],runSpeed=.2))
-        command('roadNetwork/set',dict(projectId=project,mapId=map_id,points=[dict(x=x,y=y) for x,y in [(-4,-7),(10,-7),(10,4),(-4,4)]]))
         for idx,(pid,typ,x,y,h) in enumerate(goals):
             active_trial = mark_trial('transport_pose_goal_'+pid, x, y, math.radians(h))
             if idx:

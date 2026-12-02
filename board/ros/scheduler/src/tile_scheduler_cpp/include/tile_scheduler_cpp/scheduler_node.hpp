@@ -44,6 +44,7 @@ public:
                        std::string& error);
   bool pauseTask(const std::string& reason = "task_paused");
   bool configureTransportTask(const TaskConfig& task, std::string& error);
+  bool preflightTransportTask(TaskConfig task, std::string& error) const;
   bool continueTask(std::string& error);
   bool stopTask(const std::string& reason);
   bool setOperationState(OperationState state);
@@ -268,10 +269,18 @@ private:
   bool prepareTransportGoal(const std::string& map_id,
                             const std::string& target_point_id,
                             TransportPhase phase,
-                            std::string& error);
+                            std::string& error,
+                            const std::vector<geometry_msgs::PoseStamped>& vias = {});
   bool startPlannedPath();
+  bool publishPlannedGoal(bool elevator_maneuver = false, std::size_t first_goal = 0);
   bool resumePausedTransportTarget(std::string& error);
   bool validateTransportTask(const TaskConfig& task, std::string& error) const;
+  bool validateTransportRoutes(const TaskConfig& task, std::string& error) const;
+  bool applyNavigationConstraints(const std::string& project_id, const std::string& map_id,
+                                  nav_msgs::OccupancyGrid& grid, std::string& error) const;
+  void resolveTransportBindings(TaskConfig& task) const;
+  bool matchesElevatorPair(const TaskConfig& task, const ParkingPointBinding& source,
+                           const ParkingPointBinding& target) const;
   bool parkingPointForMap(const std::string& map_id, std::string& point_id) const;
   bool parkingBindingForMap(const TaskConfig& task,
                             const std::string& map_id,
@@ -339,7 +348,7 @@ private:
   std::unique_ptr<MqttBridge> mqtt_bridge_;
 
   ros::Publisher path_pub_;
-  ros::Publisher navigation_goal_pub_;
+  ros::Publisher navigation_goal_pub_, navigation_route_pub_;
   ros::Publisher navigation_stop_pub_;
   ros::Publisher navigation_control_mode_pub_;
   ros::Publisher navigation_max_speed_pub_;
@@ -385,7 +394,7 @@ private:
   TaskConfig transport_task_;
   bool transport_task_active_{false};
   TransportPhase transport_phase_{TransportPhase::None};
-  std::vector<std::string> pending_waypoint_ids_;
+  std::vector<std::pair<std::string, bool>> pending_waypoints_;
   std::size_t next_waypoint_index_{0};
   TransportPhase waypoint_final_phase_{TransportPhase::None};
   std::string waypoint_final_point_id_;

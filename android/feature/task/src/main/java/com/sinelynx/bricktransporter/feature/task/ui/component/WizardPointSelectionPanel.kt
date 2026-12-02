@@ -54,7 +54,7 @@ internal fun StepSelectPointsPanel(
     onAddDestPoint: () -> Unit,
     onRemoveDestPoint: (String) -> Unit,
     onUpdateDestConfig: (String, String, String, Int) -> Unit,
-    onUpdateWaypoints: (String, Boolean, List<String>) -> Unit,
+    onUpdateWaypoints: (String, Boolean, List<String>, List<String>) -> Unit,
     getPointsForMap: (String) -> List<PointItem>
 ) {
     var startPointExpanded by remember { mutableStateOf(false) }
@@ -184,9 +184,13 @@ internal fun StepSelectPointsPanel(
                     val startMapId = uiState.startMapId
                     if (startMapId != null && config.pointId.isNotBlank()) {
                         WaypointEditor("去程", listOf(startMapId, config.mapId), uiState,
-                            config.outboundWaypointIds) { onUpdateWaypoints(config.id, false, it) }
+                            config.outboundWaypointIds, config.outboundStopWaypointIds) { ids, stops ->
+                            onUpdateWaypoints(config.id, false, ids, stops)
+                        }
                         WaypointEditor("返程", listOf(config.mapId, startMapId), uiState,
-                            config.returnWaypointIds) { onUpdateWaypoints(config.id, true, it) }
+                            config.returnWaypointIds, config.returnStopWaypointIds) { ids, stops ->
+                            onUpdateWaypoints(config.id, true, ids, stops)
+                        }
                     }
                 }
             }
@@ -385,7 +389,8 @@ private fun WaypointEditor(
     mapIds: List<String>,
     state: NewTaskWizardUiState,
     selectedIds: List<String>,
-    onChange: (List<String>) -> Unit,
+    stopIds: List<String>,
+    onChange: (List<String>, List<String>) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val candidates = mapIds.distinct().flatMap { mapId ->
@@ -402,7 +407,7 @@ private fun WaypointEditor(
                         val added = selectedIds + point.id
                         onChange(added.sortedBy { id ->
                             mapIds.indexOf(candidates.firstOrNull { it.id == id }?.mapId)
-                        })
+                        }, stopIds)
                         expanded = false
                     })
                 }
@@ -413,12 +418,17 @@ private fun WaypointEditor(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${index + 1}. ${point?.mapName.orEmpty()} · ${point?.name ?: id}",
                     modifier = Modifier.weight(1f), fontSize = 12.sp)
+                TextButton(onClick = {
+                    onChange(selectedIds, if (id in stopIds) stopIds - id else stopIds + id)
+                }) {
+                    Text(if (id in stopIds) "定姿停车" else "经过", fontSize = 12.sp)
+                }
                 if (index > 0 && point?.mapId == candidates.firstOrNull { it.id == selectedIds[index - 1] }?.mapId) {
                     Text("上移", modifier = Modifier.clickable {
-                        onChange(selectedIds.toMutableList().apply { add(index - 1, removeAt(index)) })
+                        onChange(selectedIds.toMutableList().apply { add(index - 1, removeAt(index)) }, stopIds)
                     }.padding(8.dp), fontSize = 12.sp)
                 }
-                Text("移除", modifier = Modifier.clickable { onChange(selectedIds - id) }.padding(8.dp),
+                Text("移除", modifier = Modifier.clickable { onChange(selectedIds - id, stopIds - id) }.padding(8.dp),
                     fontSize = 12.sp)
             }
         }

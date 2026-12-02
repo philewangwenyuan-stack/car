@@ -1,6 +1,7 @@
 package com.sinelynx.bricktransporter.feature.task.data
 
 import com.sinelynx.bricktransporter.core.data.di.ApplicationScope
+import com.sinelynx.bricktransporter.core.model.local.ProjectTaskDefinition
 import com.sinelynx.bricktransporter.core.model.state.MapCatalogStream
 import com.sinelynx.bricktransporter.core.model.state.MapPreviewStream
 import com.sinelynx.bricktransporter.core.mqtt.client.PlatformMqttClient
@@ -61,6 +62,11 @@ class DefaultNewTaskMessageGateway @Inject constructor(
 
     override suspend fun configureTask(deviceId: String, data: TaskConfigData): Result<Unit> =
         mqttClient.configureTask(deviceId, data)
+
+    override suspend fun preflightTask(deviceIds: Set<String>, task: ProjectTaskDefinition): Result<Unit> =
+        executeDeviceBatch(deviceIds) { deviceId ->
+            mqttClient.preflightTask(deviceId, task).getOrThrow()
+        }
 
     override suspend fun emergencyStop(): Result<Unit> =
         mqttClient.emergencyStopAllDevices()

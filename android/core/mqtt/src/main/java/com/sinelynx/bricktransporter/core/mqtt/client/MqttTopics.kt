@@ -77,6 +77,7 @@ object MqttTopics {
         "rg/cloud/deviceCtrl/${segment(devCode)}/video/stream"
     /** 配置任务、工作区、起终点和运行速度。 */
     fun taskConfig(productCode: String, devCode: String) = command(productCode, devCode, "task/config")
+    fun taskPreflight(productCode: String, devCode: String) = command(productCode, devCode, "task/preflight")
     /** 设置任务 ID 通知嵌入式。 */
     fun taskSetId(productCode: String, devCode: String) = command(productCode, devCode, "task/setId")
     /** 开始指定任务。 */

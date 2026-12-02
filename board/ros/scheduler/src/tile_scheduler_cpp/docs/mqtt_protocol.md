@@ -677,6 +677,12 @@ Topic:
 
 `rg/cloud/deviceCtrl/{devCode}/task/config`
 
+保存运输任务前，客户端可向 `rg/cloud/deviceCtrl/{devCode}/task/preflight` 发送同样的运输定义和唯一 `requestId`。回复在该话题加 `/reply`，返回 `result`、`message`、`requestId`、`projectId` 和 `taskId`。校验失败时，`message` 包含无法通过的地图、路段及原因，客户端保留编辑内容并停止发布任务索引。
+
+运输定义在每个卸货点下通过 `outboundWaypointIds`、`returnWaypointIds` 指定经过顺序，可通过 `outboundStopWaypointIds`、`returnStopWaypointIds` 指定其中的定姿停车点。旧任务省略停车列表时全部按经过点处理。经过点按位置顺序并入同一条全局路径，规划器选择连接朝向。定姿停车点沿用地图点位朝向，满足位置、朝向、轮速和连续停稳时间后自动开始下一段。支持此行为的板端在预检回复携带 `supportsWaypointStops: true`。
+
+预检使用车辆已同步的静态栅格和路网，按点位原始朝向检查车身包络以及同层往返、途经点和跨层的候梯与出梯后路线。不切换活动地图，不下发导航或电梯指令。动态障碍、开门联锁、轿厢内运动和现场重定位仍由执行时处理。
+
 Payload:
 
 ```json
@@ -739,7 +745,8 @@ Payload:
 
 提供 `loadingPointId + unloadingPoints` 时启用循环运输状态机。调度程序不再预先生成运输路径，
 而是将装货点、卸货点或泊车点作为 `geometry_msgs/PoseStamped` 直接发布到
-`navigation_goal_topic`（默认 `/move_base_simple/goal`），由导航系统内部规划并执行。
+`navigation_goal_topic`（默认 `/move_base_simple/goal`），由导航系统内部规划并执行。包含经过点的
+同层段使用 `/move_base_simple/route`（`nav_msgs/Path`），最后一个位姿为本段停车目标。
 首次开始先去装货点；到达装货点、卸货点或跨楼层泊车点后停车等待平台发送 `/task/continue`。
 卸货点达到配置次数后自动切换下一个，全部卸货次数完成且返回装货点后任务结束。
 

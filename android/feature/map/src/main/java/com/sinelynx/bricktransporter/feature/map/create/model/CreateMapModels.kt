@@ -33,7 +33,7 @@ enum class CreateMapPointType(val label: String, val namePrefix: String, val mqt
     /** 泊车/待机点 */
     PARKING("梯前泊车点", "C", "parking"),
     ELEVATOR_EXIT("出梯点", "E", "elevator_exit"),
-    WAYPOINT("普通途经点", "W", "waypoint")
+    WAYPOINT("途经点", "W", "waypoint")
 }
 
 internal fun CreateMapPointType.createPointId(): String =

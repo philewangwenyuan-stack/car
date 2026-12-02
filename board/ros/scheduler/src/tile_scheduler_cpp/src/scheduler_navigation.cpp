@@ -81,10 +81,50 @@ bool SchedulerNode::publishNavigationMap(const std::string& project_id,
     error = "source occupancy grid is not available";
     return false;
   }
+  if (!applyNavigationConstraints(project_id, map_id, navigation_map, error)) return false;
+
+  if (!latest_path_.points.empty() &&
+      latest_path_.project_id == project_id &&
+      latest_path_.map_id == map_id) {
+    const auto& target = latest_path_.points.back().pose.position;
+    const auto& info = navigation_map.info;
+    const int target_x = static_cast<int>(
+        std::floor((target.x - info.origin.position.x) / info.resolution));
+    const int target_y = static_cast<int>(
+        std::floor((target.y - info.origin.position.y) / info.resolution));
+    if (target_x < 0 || target_y < 0 ||
+        target_x >= static_cast<int>(info.width) || target_y >= static_cast<int>(info.height)) {
+      error = "navigation target is outside the source occupancy grid";
+      return false;
+    }
+    const int8_t target_occupancy = navigation_map.data[
+        static_cast<std::size_t>(target_y) * info.width + target_x];
+    if (target_occupancy < 0 || target_occupancy >= 50) {
+      error = "navigation target is outside the road network or inside an obstacle";
+      return false;
+    }
+  }
+
+  navigation_map.header.frame_id = "map";
+  navigation_map.header.stamp = ros::Time::now();
+  navigation_map_pub_.publish(navigation_map);
+  last_navigation_map_publish_time_ = navigation_map.header.stamp;
+  error = "ok";
+  ROS_INFO_STREAM("Navigation constraint map published: topic=" << navigation_map_topic_
+                  << " project_id=" << project_id << " map_id=" << map_id);
+  return true;
+}
+
+bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
+                                               const std::string& map_id,
+                                               nav_msgs::OccupancyGrid& navigation_map,
+                                               std::string& error) const {
   const std::size_t expected_cells =
       static_cast<std::size_t>(navigation_map.info.width) *
       static_cast<std::size_t>(navigation_map.info.height);
-  if (navigation_map.info.resolution <= 0.0 ||
+  if (!std::isfinite(navigation_map.info.resolution) || navigation_map.info.resolution <= 0.0 ||
+      !std::isfinite(navigation_map.info.origin.position.x) ||
+      !std::isfinite(navigation_map.info.origin.position.y) ||
       navigation_map.info.width == 0U ||
       navigation_map.info.height == 0U ||
       navigation_map.data.size() != expected_cells) {
@@ -174,37 +214,7 @@ bool SchedulerNode::publishNavigationMap(const std::string& project_id,
     return false;
   }
 
-  if (!latest_path_.points.empty() &&
-      latest_path_.project_id == project_id &&
-      latest_path_.map_id == map_id) {
-    const auto& target = latest_path_.points.back().pose.position;
-    const int target_x = static_cast<int>(
-        std::floor((target.x - origin_x) / resolution));
-    const int target_y = static_cast<int>(
-        std::floor((target.y - origin_y) / resolution));
-    if (target_x < 0 || target_y < 0 ||
-        target_x >= static_cast<int>(navigation_map.info.width) ||
-        target_y >= static_cast<int>(navigation_map.info.height)) {
-      error = "navigation target is outside the source occupancy grid";
-      return false;
-    }
-    const int8_t target_occupancy = navigation_map.data[
-        static_cast<std::size_t>(target_y) * navigation_map.info.width +
-        static_cast<std::size_t>(target_x)];
-    if (target_occupancy < 0 || target_occupancy >= 50) {
-      error = "navigation target is outside the road network or inside an obstacle";
-      return false;
-    }
-  }
-
-  navigation_map.header.frame_id = "map";
-  navigation_map.header.stamp = ros::Time::now();
-  navigation_map_pub_.publish(navigation_map);
-  last_navigation_map_publish_time_ = navigation_map.header.stamp;
-  error = "ok";
-  ROS_INFO_STREAM("Navigation constraint map published: topic="
-                  << navigation_map_topic_
-                  << " project_id=" << project_id
+  ROS_DEBUG_STREAM("Navigation constraint grid built: project_id=" << project_id
                   << " map_id=" << map_id
                   << " size=" << navigation_map.info.width << "x"
                   << navigation_map.info.height

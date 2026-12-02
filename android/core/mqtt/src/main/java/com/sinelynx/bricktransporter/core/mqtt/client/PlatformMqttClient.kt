@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import com.sinelynx.bricktransporter.core.data.di.ApplicationScope
 import com.sinelynx.bricktransporter.core.data.state.AppState
+import com.sinelynx.bricktransporter.core.model.local.ProjectTaskDefinition
 import com.sinelynx.bricktransporter.core.mqtt.BuildConfig
 import com.sinelynx.bricktransporter.core.mqtt.MqttBrokerConfig
 import com.sinelynx.bricktransporter.core.mqtt.MqttConnectionState
@@ -305,6 +306,17 @@ class PlatformMqttClient @Inject constructor(
     /** 下发完整任务配置；只确认 MQTT 发布完成。 */
     suspend fun configureTask(deviceId: String, data: TaskConfigData): Result<Unit> =
         publishForProject(deviceTopic(deviceId, MqttTopics::taskConfig)) { data.copy(projectId = it) }
+
+    suspend fun preflightTask(deviceId: String, task: ProjectTaskDefinition): Result<CommandReplyData> =
+        request(deviceTopic(deviceId, MqttTopics::taskPreflight), task, 15000L).mapCatching { reply ->
+            val hasStops = task.unloadingPoints.any {
+                it.outboundStopWaypointIds.isNotEmpty() || it.returnStopWaypointIds.isNotEmpty()
+            }
+            check(!hasStops || reply.supportsWaypointStops == true) {
+                "车辆版本不支持定姿停车点，请先更新板端"
+            }
+            reply
+        }
 
     /** 开始指定任务；只确认 MQTT 发布完成。 */
     suspend fun startTask(deviceId: String, taskId: String): Result<Unit> =
@@ -910,7 +922,7 @@ class PlatformMqttClient @Inject constructor(
         val correlated = listOf(
             "/floor/setCurrent", "/radar/relocalization", "/task/start", "/task/continue",
             "/elevator/control", "/radar/mode/mapping", "/radar/mode/localization",
-            "/radar/mode/idle", "/map/importToRadar", "/map/save", "/map/preview",
+            "/radar/mode/idle", "/map/importToRadar", "/map/save", "/map/preview", "/task/preflight",
         ).any { topic.endsWith(it) }
         val requestId = java.util.UUID.randomUUID().toString()
         val encoded = protocol.encode(data)

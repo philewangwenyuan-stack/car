@@ -135,9 +135,9 @@ try:
     gx, gy = point.x+.6, point.y
     for point_id,typ,x in [('load','loading',gx),('unload','unloading',gx-.7)]:
         command('point/upsert',dict(projectId=project,mapId=map_id,pointId=point_id,type=typ,x=x,y=gy,headingDeg=0))
+    command('roadNetwork/set',dict(projectId=project,mapId=map_id,points=[dict(x=x,y=y) for x,y in [(-2,-3),(8,-3),(8,3),(-2,3)]]))
     command('task/config',dict(projectId=project,taskId='stable_task',mapId=map_id,
         loadingPointId='load',unloadingPoints=[dict(pointId='unload',repeat=1)],runSpeed=.2))
-    command('roadNetwork/set',dict(projectId=project,mapId=map_id,points=[dict(x=x,y=y) for x,y in [(-2,-3),(8,-3),(8,3),(-2,3)]]))
     before_mode=len(modes)
     command('task/start',dict(projectId=project,taskId='stable_task',requestId='start-session'))
     before_duplicate = len(replies)

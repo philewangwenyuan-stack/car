@@ -6,6 +6,7 @@ add_compile_options(-std=c++14 -Wall -Wextra -Wpedantic)
 find_package(catkin REQUIRED COMPONENTS
   message_generation
   geometry_msgs
+  hybrid_astar_planner
   nav_msgs
   roscpp
   sensor_msgs
@@ -62,6 +63,7 @@ add_executable(tile_scheduler_node
   src/scheduler_runtime.cpp
   src/scheduler_task.cpp
   src/scheduler_transport.cpp
+  src/transport_preflight.cpp
   src/sl_link_server.cpp
   src/srs_video_streamer.cpp
   src/task_manager.cpp
@@ -99,6 +101,8 @@ install(DIRECTORY config launch
 
 option(TRANSCAR_BUILD_SIM_CHECKS "Build local elevator signal validation" OFF)
 if(TRANSCAR_BUILD_SIM_CHECKS)
+  add_executable(transport_preflight_check tests/transport_preflight_check.cpp)
+  target_link_libraries(transport_preflight_check ${catkin_LIBRARIES})
   add_executable(heading_goal_check tests/heading_goal_check.cpp src/task_manager.cpp)
   target_link_libraries(heading_goal_check ${catkin_LIBRARIES})
   add_executable(elevator_physics_check tests/elevator_physics_check.cpp src/elevator_client.cpp src/elevator_simulation.cpp)

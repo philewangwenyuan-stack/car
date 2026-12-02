@@ -249,6 +249,8 @@ bool ProjectIndexStore::ensureLoadedLocked(const std::string& project_id) {
               };
               load_waypoints("outboundWaypointIds", target.outbound_waypoint_ids);
               load_waypoints("returnWaypointIds", target.return_waypoint_ids);
+              load_waypoints("outboundStopWaypointIds", target.outbound_stop_waypoint_ids);
+              load_waypoints("returnStopWaypointIds", target.return_stop_waypoint_ids);
               if (!target.point_id.empty()) {
                 task.unloading_targets.push_back(target);
               }
@@ -439,6 +441,8 @@ bool ProjectIndexStore::saveLocked(const std::string& project_id) const {
       };
       save_waypoints("outboundWaypointIds", target.outbound_waypoint_ids);
       save_waypoints("returnWaypointIds", target.return_waypoint_ids);
+      save_waypoints("outboundStopWaypointIds", target.outbound_stop_waypoint_ids);
+      save_waypoints("returnStopWaypointIds", target.return_stop_waypoint_ids);
       unloading_points.push_back(std::make_pair("", target_node));
     }
     node.add_child("unloadingPoints", unloading_points);

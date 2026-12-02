@@ -37,5 +37,22 @@ int main(int argc, char** argv) {
   ros::Time::setNow(ros::Time(42)); require(manager.tick(robot));
   require(manager.state()==SchedulerState::Running); // stalled, never advanced
   require(!manager.tick(robot)); // full interval before another notification
+  auto via = goal;
+  via.pose.position.x = 2;
+  path.continuous_waypoints = true;
+  path.points.insert(path.points.begin(), via);
+  manager.start(path);
+  robot.pose.x = 2.25;
+  manager.tick(robot);
+  require(manager.currentGoalIndex() == 1 && manager.state() == SchedulerState::Running);
+  robot.pose.x = 0;
+  manager.tick(robot);
+  require(manager.state() == SchedulerState::Running); // final pose still requires yaw and both wheels to stop
+  path.continuous_waypoints = false;
+  path.points = {via};
+  manager.start(path);
+  robot.pose.x = 2;
+  manager.tick(robot);
+  require(manager.currentGoalIndex() == 0 && manager.state() == SchedulerState::Running);
   ROS_INFO("Heading completion checks passed: xy-only rejection, wrapped yaw, wheel stop, feedback, settling, invalid pose");
 }

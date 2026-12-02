@@ -195,7 +195,8 @@ bool TaskManager::tick(const RobotStatus& robot) {
   const auto& goal = active_path_.points[current_goal_index_].pose.position;
   const double dist = std::hypot(goal.x - robot.pose.x, goal.y - robot.pose.y);
   const bool final_goal = current_goal_index_ + 1 == active_path_.points.size();
-  bool pose_ready = std::isfinite(dist) && dist <= (pass_through_ ? waypoint_radius_ : goal_reach_dist_);
+  const bool transit = pass_through_ || (active_path_.continuous_waypoints && !final_goal);
+  bool pose_ready = std::isfinite(dist) && dist <= (transit ? waypoint_radius_ : goal_reach_dist_);
   const ros::Time now = ros::Time::now();
   const double heading_change = robot.pose.theta - progress_pose_.theta;
   if (progress_stamp_.isZero() || now < progress_stamp_ ||
@@ -236,7 +237,7 @@ bool TaskManager::tick(const RobotStatus& robot) {
     if (robot.stamp <= settle_pose_stamp_) return stalled;
     if ((ros::Time::now()-goal_settle_started_).toSec() < goal_settle_sec_) return false;
   }
-  if (pass_through_) pose_ready = pose_ready && robot.radar_localization_ready && robot.chassis_connected && robot.chassis.valid;
+  if (transit) pose_ready = pose_ready && robot.radar_localization_ready && robot.chassis_connected && robot.chassis.valid;
   if (pose_ready) {
     ++current_goal_index_;
     if (current_goal_index_ >= active_path_.points.size()) {

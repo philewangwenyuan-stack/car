@@ -1,5 +1,6 @@
 package com.sinelynx.bricktransporter.feature.task.data
 
+import com.sinelynx.bricktransporter.core.model.local.ProjectTaskDefinition
 import com.sinelynx.bricktransporter.core.model.state.MapCatalogPayload
 import com.sinelynx.bricktransporter.core.model.state.MapPreviewPayload
 import com.sinelynx.bricktransporter.core.mqtt.client.DeviceBatchException
@@ -32,6 +33,7 @@ interface NewTaskMessageGateway {
     suspend fun synchronizeTask(deviceIds: Set<String>, taskId: String): Result<Unit>
     /** 通过统一 MQTT 业务入口下发任务配置，不在页面或网关中手工拼接 Topic。 */
     suspend fun configureTask(deviceId: String, data: TaskConfigData): Result<Unit>
+    suspend fun preflightTask(deviceIds: Set<String>, task: ProjectTaskDefinition): Result<Unit>
     /** 向当前项目设备列表中的全部设备发送急停。 */
     suspend fun emergencyStop(): Result<Unit>
 }

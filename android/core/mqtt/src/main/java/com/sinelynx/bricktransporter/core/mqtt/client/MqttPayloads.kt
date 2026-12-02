@@ -121,6 +121,8 @@ data class UnloadingPointData(
     val repeat: Int,
     val outboundWaypointIds: List<String> = emptyList(),
     val returnWaypointIds: List<String> = emptyList(),
+    val outboundStopWaypointIds: List<String> = emptyList(),
+    val returnStopWaypointIds: List<String> = emptyList(),
 )
 
 /** 跨楼层运输时一张地图上的泊车点、关联电梯点及电梯设备。 */
@@ -864,6 +866,7 @@ data class CommandReplyData(
     val platformResponse: JsonElement? = null,
     val point: TaskPointData? = null,
     val points: List<TaskPointData>? = null,
+    val supportsWaypointStops: Boolean? = null,
     val region: JsonElement? = null,
     val regions: JsonElement? = null,
     val roadNetwork: JsonElement? = null,

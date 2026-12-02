@@ -152,11 +152,11 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
         robot.radar_localization_ready && !emergency_stop_active_.load() &&
         !latest_path_.points.empty()) {
       navigation_retry_used_ = true;
-      auto goal = latest_path_.points.back();
-      goal.header.stamp = ros::Time::now();
-      navigation_goal_pub_.publish(goal);
-      ROS_WARN_STREAM("Navigation stalled; requesting one replan to the same goal x="
-                      << goal.pose.position.x << " y=" << goal.pose.position.y);
+      if (publishPlannedGoal(false, task_manager_.currentGoalIndex())) {
+        ROS_WARN("Navigation stalled; requesting one replan through remaining waypoints");
+      } else {
+        pauseTask("navigation_target_publisher_unavailable");
+      }
     } else {
       pauseTask("navigation_no_progress");
     }
@@ -194,24 +194,21 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
     }
   }
   if (before == SchedulerState::Running && task_manager_.state() == SchedulerState::Completed) {
-    bool transport_active, passing_waypoint;
+    bool transport_active;
     {
       std::lock_guard<std::mutex> lock(transport_mutex_);
       transport_active = transport_task_active_;
-      passing_waypoint = transport_active && transport_phase_ == TransportPhase::ToWaypoint;
     }
-    if (!passing_waypoint) {
-      publishNavigationStop(3, "task_leg_completed");
-      publishNavigationControlMode(1, "task_leg_completed");
-      chassis_.stopMotion();
-      chassis_.setTaskEnabled(false);
-    }
+    publishNavigationStop(3, "task_leg_completed");
+    publishNavigationControlMode(1, "task_leg_completed");
+    chassis_.stopMotion();
+    chassis_.setTaskEnabled(false);
     if (transport_active) {
       handleTransportLegCompleted();
     } else {
       task_manager_.setOperationState(completedOperationState());
     }
-    ROS_INFO_STREAM("Task leg completed: " << (passing_waypoint ? "waypoint passed" : "vehicle stopped"));
+    ROS_INFO("Task leg completed: vehicle stopped");
   }
   finishTaskExecutionIfTerminal();
   task_execution_logger_.update(task_manager_.runtimeStatus());

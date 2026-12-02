@@ -97,7 +97,7 @@ fun NewTaskWizardScreen(
     onAddDestPoint: () -> Unit,
     onRemoveDestPoint: (String) -> Unit,
     onUpdateDestConfig: (String, String, String, Int) -> Unit,
-    onUpdateWaypoints: (String, Boolean, List<String>) -> Unit,
+    onUpdateWaypoints: (String, Boolean, List<String>, List<String>) -> Unit,
     onAddDeviceAssignment: () -> Unit = {},
     onUpdateDeviceAssignmentDevice: (String, String) -> Unit = { _, _ -> },
     onUpdateDeviceAssignmentFloor: (String, String?) -> Unit = { _, _ -> },

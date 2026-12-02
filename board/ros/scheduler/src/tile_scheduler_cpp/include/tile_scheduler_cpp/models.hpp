@@ -38,6 +38,8 @@ struct DeliveryTarget {
   int repeat{1};
   std::vector<std::string> outbound_waypoint_ids;
   std::vector<std::string> return_waypoint_ids;
+  std::vector<std::string> outbound_stop_waypoint_ids;
+  std::vector<std::string> return_stop_waypoint_ids;
 };
 
 struct ElevatorMotionGoal {
@@ -151,6 +153,7 @@ struct PlannedPath {
   std::vector<geometry_msgs::PoseStamped> points;
   uint32_t version{0};
   ros::Time stamp;
+  bool continuous_waypoints{false};
 };
 
 struct LocalMapInfo {

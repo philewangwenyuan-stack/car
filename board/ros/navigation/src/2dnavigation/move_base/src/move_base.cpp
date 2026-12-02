@@ -44,6 +44,8 @@
 
 #include <geometry_msgs/Twist.h>
 #include <nav_core/maneuver_planner.h>
+#include <nav_core/waypoint_planner.h>
+#include <iterator>
 #include <tf2/utils.h>
 
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
@@ -123,6 +125,8 @@ namespace move_base {
     //like nav_view and rviz
     ros::NodeHandle simple_nh("move_base_simple");
     goal_sub_ = simple_nh.subscribe<geometry_msgs::PoseStamped>("goal", 1, [this](auto& goal){ goalCB(goal); });
+    route_sub_ = simple_nh.subscribe("route", 1, &MoveBase::routeCB, this);
+    nh.param("/tile_scheduler_cpp/path_waypoint_radius", route_waypoint_radius_, 0.30);
 
     //we'll assume the radius of the robot to be consistent with what's specified for the costmaps
     private_nh.param("local_costmap/inscribed_radius", inscribed_radius_, 0.325);
@@ -297,6 +301,39 @@ namespace move_base {
     action_goal.goal.target_pose = *goal;
 
     action_goal_pub_.publish(action_goal);
+  }
+
+  namespace {
+  // The nested PoseStamped header survives actionlib wrapping and binds a route to its goal.
+  constexpr uint32_t route_goal_marker = 0xffffffffu;
+  }
+
+  void MoveBase::routeCB(const nav_msgs::Path::ConstPtr& route) {
+    if (route->poses.size() < 2 || route->header.frame_id != planner_costmap_ros_->getGlobalFrameID()) return;
+    for (const auto& pose : route->poses) {
+      if (pose.header.frame_id != route->header.frame_id ||
+          !std::isfinite(pose.pose.position.x) || !std::isfinite(pose.pose.position.y)) return;
+    }
+    move_base_msgs::MoveBaseActionGoal action;
+    {
+      boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+      const ros::Time now = ros::Time::now();
+      pending_route_stamp_ = std::max(now, pending_route_stamp_ + ros::Duration(0, 1));
+      pending_vias_.assign(route->poses.begin(), std::prev(route->poses.end()));
+      action.header.stamp = now;
+      action.goal.target_pose = route->poses.back();
+      action.goal.target_pose.header.stamp = pending_route_stamp_;
+      action.goal.target_pose.header.seq = route_goal_marker;
+    }
+    action_goal_pub_.publish(action);
+  }
+
+  bool MoveBase::acceptRoute(const geometry_msgs::PoseStamped& goal) {
+    planner_vias_.clear();
+    if (goal.header.seq != route_goal_marker) return true;
+    if (goal.header.stamp != pending_route_stamp_ || pending_vias_.empty()) return false;
+    planner_vias_.swap(pending_vias_);
+    return true;
   }
 
   void MoveBase::clearCostmapWindows(double size_x, double size_y){
@@ -491,6 +528,7 @@ namespace move_base {
   }
 
   bool MoveBase::makePlan(const geometry_msgs::PoseStamped& goal, std::vector<geometry_msgs::PoseStamped>& plan,
+                          const std::vector<geometry_msgs::PoseStamped>& vias,
                           bool prefer_maneuver, bool docking){
     // ROS_WARN("makePlan is called.\n");
     boost::unique_lock<costmap_2d::Costmap2D::mutex_t> lock(*(planner_costmap_ros_->getCostmap()->getMutex()));
@@ -512,6 +550,11 @@ namespace move_base {
     }
 
     const geometry_msgs::PoseStamped& start = global_pose;
+    if (!vias.empty()) {
+      auto* waypoint_planner = dynamic_cast<nav_core::WaypointPlanner*>(planner_.get());
+      return !docking && waypoint_planner &&
+          waypoint_planner->makeWaypointPlan(start, vias, goal, plan, prefer_maneuver);
+    }
     if (docking) {
       auto* maneuver = dynamic_cast<nav_core::ManeuverPlanner*>(planner_.get());
       if (maneuver) return maneuver->makeDockingPlan(start, goal, plan) && !plan.empty();
@@ -735,6 +778,7 @@ namespace move_base {
 
       //time to plan! get a copy of the goal and unlock the mutex
       geometry_msgs::PoseStamped temp_goal = planner_goal_;
+      const auto vias = planner_vias_;
       const bool prefer_maneuver = prefer_maneuver_;
       const bool docking = docking_goal_;
       const unsigned plan_epoch = plan_epoch_;
@@ -745,7 +789,7 @@ namespace move_base {
       planner_plan_->clear();
       // The controller can request a fresh global plan to the same goal after
       // an infeasible local solve. The start pose has changed in that case.
-      const bool gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_, prefer_maneuver, docking);
+      const bool gotPlan = n.ok() && makePlan(temp_goal, *planner_plan_, vias, prefer_maneuver, docking);
       {
         if(gotPlan){
           ROS_DEBUG_NAMED("move_base_plan_thread","Got Plan with %zu points!", planner_plan_->size());
@@ -819,6 +863,11 @@ namespace move_base {
     publishZeroVelocity();
     //we have a goal so start the planner
     boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+    if (!acceptRoute(move_base_goal->target_pose)) {
+      resetState();
+      as_->setAborted(move_base_msgs::MoveBaseResult(), "Waypoint route was replaced before execution.");
+      return;
+    }
     planner_goal_ = goal;
     docking_goal_ = docking_requested_;
     if (docking_goal_) ROS_INFO("Docking goal: adaptive gear changes inhibited");
@@ -874,6 +923,11 @@ namespace move_base {
 
           //we have a new goal so make sure the planner is awake
           lock.lock();
+          if (!acceptRoute(new_goal.target_pose)) {
+            resetState();
+            as_->setAborted(move_base_msgs::MoveBaseResult(), "Waypoint route was replaced before execution.");
+            return;
+          }
           planner_goal_ = goal;
           docking_goal_ = docking_requested_;
           if (docking_goal_) ROS_INFO("Docking goal: adaptive gear changes inhibited");
@@ -986,6 +1040,12 @@ namespace move_base {
     geometry_msgs::PoseStamped global_pose;
     const bool pose_valid = getRobotPose(global_pose, planner_costmap_ros_);
     const geometry_msgs::PoseStamped& current_position = global_pose;
+    if (pose_valid) {
+      boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+      auto passed = planner_vias_.begin();
+      while (passed != planner_vias_.end() && distance(current_position, *passed) <= route_waypoint_radius_) ++passed;
+      planner_vias_.erase(planner_vias_.begin(), passed);
+    }
 
     //push the feedback out
     move_base_msgs::MoveBaseFeedback feedback;
@@ -1149,6 +1209,14 @@ namespace move_base {
               last_valid_control_ = now;
               maneuver_progress_time_ = now;
               return false;
+            }
+          }
+          {
+            boost::unique_lock<boost::recursive_mutex> lock(planner_mutex_);
+            if (!planner_vias_.empty()) {
+              resetState();
+              as_->setAborted(move_base_msgs::MoveBaseResult(), "Goal reached without passing all route waypoints.");
+              return true;
             }
           }
           ROS_DEBUG_NAMED("move_base","Goal reached!");

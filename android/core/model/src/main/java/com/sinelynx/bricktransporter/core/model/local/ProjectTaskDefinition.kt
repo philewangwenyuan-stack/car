@@ -28,6 +28,8 @@ data class TaskUnloadingPointDefinition(
     val repeat: Int = 1,
     val outboundWaypointIds: List<String> = emptyList(),
     val returnWaypointIds: List<String> = emptyList(),
+    val outboundStopWaypointIds: List<String> = emptyList(),
+    val returnStopWaypointIds: List<String> = emptyList(),
 )
 
 @Serializable
