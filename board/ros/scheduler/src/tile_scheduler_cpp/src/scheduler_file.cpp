@@ -124,6 +124,8 @@ FileManagementResult SchedulerNode::softDeleteManagedFile(const std::string& fil
 
 FileManagementResult SchedulerNode::uploadProject(const std::string& project_id,
                                                   const std::string& same_name_policy) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return localProjectResult(false, "another map file operation is in progress");
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
   ProjectIndexSnapshot snapshot;
   if (!project_index_.snapshot(project_id, snapshot)) {
@@ -138,6 +140,8 @@ FileManagementResult SchedulerNode::uploadProject(const std::string& project_id,
 FileManagementResult SchedulerNode::uploadMapData(const std::string& project_id,
                                                   const std::string& map_id,
                                                   const std::string& same_name_policy) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return localProjectResult(false, "another map file operation is in progress");
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
   if (map_id.empty()) return localProjectResult(false, "mapId is required");
   const std::string safe_project_id = safeProjectPathSegment(project_id);
@@ -149,6 +153,8 @@ FileManagementResult SchedulerNode::uploadMapData(const std::string& project_id,
 }
 
 FileManagementResult SchedulerNode::downloadProject(const std::string& project_id) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return localProjectResult(false, "another map file operation is in progress");
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
   ProjectIndexSnapshot previous;
   project_index_.snapshot(project_id, previous);
@@ -167,6 +173,8 @@ FileManagementResult SchedulerNode::downloadSelectedMaps(
     const std::string& project_id,
     const std::vector<std::string>& map_ids,
     bool include_project_index) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return localProjectResult(false, "another map file operation is in progress");
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
 
   std::set<std::string> selected_map_ids;
@@ -330,6 +338,8 @@ FileManagementResult SchedulerNode::downloadSelectedMaps(
 
 FileManagementResult SchedulerNode::downloadTaskData(const std::string& project_id,
                                                      const std::string& task_id) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return localProjectResult(false, "another map file operation is in progress");
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
   if (task_id.empty()) return localProjectResult(false, "taskId is required");
   const std::string directory =

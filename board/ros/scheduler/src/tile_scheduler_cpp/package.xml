@@ -9,6 +9,8 @@
 
   <buildtool_depend>catkin</buildtool_depend>
   <depend>actionlib_msgs</depend>
+  <depend>boost</depend>
+  <depend>libsqlite3-dev</depend>
   <depend>diagnostic_msgs</depend>
   <depend>hybrid_astar_planner</depend>
   <build_depend>message_generation</build_depend>

@@ -21,6 +21,9 @@ find_package(catkin REQUIRED COMPONENTS
   xmlrpcpp
 )
 find_package(OpenCV REQUIRED)
+find_package(Boost REQUIRED COMPONENTS filesystem system)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 find_package(Threads REQUIRED)
 find_package(CURL REQUIRED)
 
@@ -49,15 +52,18 @@ add_executable(tile_scheduler_node
   src/lio_bridge.cpp
   src/chassis_controller.cpp
   src/elevator_client.cpp
+  src/elevator_door.cpp
   src/elevator_simulation.cpp
   src/file_management_client.cpp
   src/map_service.cpp
+  src/map_save_directory.cpp
   src/modbus_tcp_client.cpp
   src/mqtt_bridge.cpp
   src/planner_adapter.cpp
   src/project_index_store.cpp
   src/radar_controller.cpp
   src/road_network_store.cpp
+  src/scheduler_elevator_door.cpp
   src/scheduler_file.cpp
   src/scheduler_map.cpp
   src/scheduler_navigation.cpp
@@ -69,6 +75,7 @@ add_executable(tile_scheduler_node
   src/sl_link_server.cpp
   src/srs_video_streamer.cpp
   src/task_manager.cpp
+  src/task_command_journal.cpp
   src/task_execution_logger.cpp
   src/task_point_store.cpp
   ${SL_LINKA_ROOT}/nanopb/pb_common.c
@@ -82,6 +89,8 @@ add_dependencies(tile_scheduler_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catki
 target_link_libraries(tile_scheduler_node
   ${catkin_LIBRARIES}
   ${OpenCV_LIBRARIES}
+  ${Boost_LIBRARIES}
+  PkgConfig::SQLITE3
   ${CURL_LIBRARIES}
   Threads::Threads
 )
@@ -103,6 +112,7 @@ install(DIRECTORY config launch
 
 option(TRANSCAR_BUILD_SIM_CHECKS "Build local elevator signal validation" OFF)
 if(TRANSCAR_BUILD_SIM_CHECKS)
+  add_executable(elevator_door_check tests/elevator_door_check.cpp src/elevator_door.cpp)
   add_executable(transport_preflight_check tests/transport_preflight_check.cpp)
   target_link_libraries(transport_preflight_check ${catkin_LIBRARIES})
   add_executable(heading_goal_check tests/heading_goal_check.cpp src/task_manager.cpp)

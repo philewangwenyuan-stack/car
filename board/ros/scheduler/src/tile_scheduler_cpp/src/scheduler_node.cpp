@@ -52,6 +52,22 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   pnh_.param<std::string>("navigation_map_topic", navigation_map_topic_,
                           "/tile_navigation_map");
   pnh_.param("mpc_elevator_navigation", mpc_elevator_navigation_, false);
+  pnh_.param("elevator_door_gate", elevator_door_gate_, false);
+  pnh_.param("elevator_door_min_clearance_m", elevator_door_min_clearance_m_, 0.10);
+  if (elevator_door_gate_) {
+    std::string door_scan_topic;
+    pnh_.param<std::string>("elevator_door_scan_topic", door_scan_topic, "/scan");
+    elevator_door_scan_sub_ = nh_.subscribe<sensor_msgs::LaserScan>(door_scan_topic, 1,
+        [this](const sensor_msgs::LaserScan::ConstPtr& scan) {
+          std::lock_guard<std::mutex> lock(elevator_door_mutex_);
+          if (!elevator_door_scans_.empty() &&
+              elevator_door_scans_.back()->header.stamp > ros::Time::now()) elevator_door_scans_.clear();
+          if (!elevator_door_scans_.empty() &&
+              scan->header.stamp <= elevator_door_scans_.back()->header.stamp) return;
+          elevator_door_scans_.push_back(scan);
+          if (elevator_door_scans_.size() > 8) elevator_door_scans_.pop_front();
+        });
+  }
   pnh_.param<std::string>("in_elevator_goal_topic", in_elevator_goal_topic_,
                           "/in_elevator/goal");
   pnh_.param<std::string>("out_elevator_trigger_service",

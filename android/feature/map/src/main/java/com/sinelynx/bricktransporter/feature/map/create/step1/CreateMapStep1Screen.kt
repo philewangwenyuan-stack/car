@@ -1,6 +1,5 @@
 package com.sinelynx.bricktransporter.feature.map.create.step1
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,7 +57,7 @@ import com.sinelynx.bricktransporter.feature.map.ui.RobotPoseIcon
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
+import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -662,12 +661,7 @@ private fun CreateMapRasterLayer(
     uiState: CreateMapStep1UiState,
     onRelocalizationPositionChanged: (MapWorldPoint) -> Unit,
 ) {
-    // 缓存解码后的位图，避免重组时高频 decodeByteArray 导致主线程卡顿
-    val bitmap = remember(uiState.raster) {
-        uiState.raster?.bytes?.let { bytes ->
-            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
-        }
-    }
+    val bitmap = rememberMapBitmap(uiState.raster?.bytes)
     
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val currentOnPositionChanged by rememberUpdatedState(onRelocalizationPositionChanged)

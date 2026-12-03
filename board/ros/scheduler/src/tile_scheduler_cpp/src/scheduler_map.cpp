@@ -1,4 +1,5 @@
 #include "tile_scheduler_cpp/scheduler_node.hpp"
+#include "tile_scheduler_cpp/map_save_directory.hpp"
 #include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
 
 #include <boost/property_tree/json_parser.hpp>
@@ -48,6 +49,11 @@ bool SchedulerNode::saveMap(const std::string& project_id,
                             const std::string& floor_id,
                             const std::string& floor_name,
                             const std::string& mapping_session) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) {
+    ROS_WARN("Map save deferred while another map file operation is running");
+    return false;
+  }
   std::lock_guard<std::mutex> lock(radar_lifecycle_mutex_);
   const auto status = lio_bridge_.latestStatus();
   const bool managed = !mapping_session.empty();
@@ -56,89 +62,79 @@ bool SchedulerNode::saveMap(const std::string& project_id,
                   status.mapping_floor_id != floor_id)) return false;
   if (!managed && !status.mapping_session_id.empty()) return false;
 
-  const bool map_already_exists =
-      !project_id.empty() && !map_id.empty() && map_service_.hasMap(project_id, map_id);
-  if (project_id.empty() || map_id.empty()) return false;
-
-  ros::Time frozen_grid_stamp;
-  if (managed) {
-    std::string error;
-    if (!radar_.freezeLioMap(frozen_grid_stamp, error)) {
-      ROS_WARN_STREAM("Mapping save deferred: " << error);
-      return false;
-    }
-  }
-  const std::string map_directory = persist_state_dir_ + "/projects/" +
-      safeProjectPathSegment(project_id) + "/map_states/" + safeProjectPathSegment(map_id);
-  if (!ensureDirectory(map_directory)) {
-    ROS_ERROR_STREAM("Failed to create Super-LIO map directory: " << map_directory);
+  const auto project_folder = safeProjectPathSegment(project_id);
+  const auto map_folder = safeProjectPathSegment(map_id);
+  if (project_id.empty() || map_id.empty() || project_folder == "." || project_folder == ".." ||
+      map_folder == "." || map_folder == "..") return false;
+  const std::string map_directory = persist_state_dir_ + "/projects/" + project_folder +
+      "/map_states/" + map_folder;
+  MapSaveDirectory snapshot(persist_state_dir_, map_directory);
+  if (!snapshot.prepare(map_folder)) {
+    ROS_ERROR_STREAM("Cannot stage map save: " << snapshot.error());
     return false;
   }
-  const std::string localization_pcd = map_directory + "/loc_" +
-      safeProjectPathSegment(map_id) + ".pcd";
-  const std::string planning_pcd = map_directory + "/plan_" +
-      safeProjectPathSegment(map_id) + ".pcd";
-  if (!map_already_exists || !fileIsNonEmpty(localization_pcd) ||
-      !fileIsNonEmpty(planning_pcd)) {
-    std::string error;
-    if (!radar_.saveLioMap(map_directory, safeProjectPathSegment(map_id), error)) {
-      ROS_ERROR_STREAM("Failed to save Super-LIO PCD maps: project_id=" << project_id
-                       << " map_id=" << map_id << " error=" << error);
-      return false;
-    }
-  } else {
-    ROS_INFO_STREAM("Super-LIO PCD save skipped for existing map: project_id="
-                    << project_id << " map_id=" << map_id);
-  }
 
+  ros::Time frozen_grid_stamp;
+  std::string error;
+  if (!radar_.freezeLioMap(frozen_grid_stamp, error)) {
+    ROS_WARN_STREAM("Mapping save deferred: " << error);
+    return false;
+  }
   nav_msgs::OccupancyGrid grid;
-  if (managed) {
-    const auto deadline = ros::WallTime::now() + ros::WallDuration(3.0);
-    while (ros::ok() && ros::WallTime::now() < deadline &&
-           (!lio_bridge_.latestMap(grid) || grid.header.stamp < frozen_grid_stamp)) {
-      ros::WallDuration(0.05).sleep();
-    }
-    if (grid.header.stamp < frozen_grid_stamp || grid.info.width == 0U) return false;
+  const auto deadline = ros::WallTime::now() + ros::WallDuration(3.0);
+  bool received_grid = false;
+  do {
+    received_grid = lio_bridge_.latestMap(grid, project_id, mapping_session) &&
+                    grid.header.stamp == frozen_grid_stamp;
+    if (received_grid) break;
+    ros::WallDuration(0.02).sleep();
+  } while (ros::ok() && ros::WallTime::now() < deadline);
+  if (!received_grid || grid.info.width == 0U || grid.info.height == 0U ||
+      grid.data.size() != static_cast<std::size_t>(grid.info.width) * grid.info.height) {
+    ROS_ERROR("No valid occupancy grid matches the frozen mapping snapshot");
+    return false;
   }
-  if (lio_bridge_.latestMap(grid) && grid.info.width > 0U && grid.info.height > 0U &&
-      grid.data.size() == static_cast<std::size_t>(grid.info.width) * grid.info.height) {
-    ROS_INFO_STREAM("Using accumulated real-time occupancy grid for map save: project_id="
-                    << project_id << " map_id=" << map_id
-                    << " size=" << grid.info.width << "x" << grid.info.height
-                    << " resolution=" << grid.info.resolution);
-  } else {
-    const uint64_t previous_map_revision = lio_bridge_.mapRevision();
-    std::string grid_error;
-    if (!radar_.loadLioGridMap(map_directory, safeProjectPathSegment(map_id), grid_error)) {
-      ROS_ERROR_STREAM("No real-time occupancy grid and failed to generate one from the planning PCD: project_id="
-                       << project_id << " map_id=" << map_id << " error=" << grid_error);
-      return false;
-    }
-    const ros::WallTime grid_deadline = ros::WallTime::now() + ros::WallDuration(5.0);
-    while (ros::ok() && lio_bridge_.mapRevision() <= previous_map_revision &&
-           ros::WallTime::now() < grid_deadline) {
-      ros::WallDuration(0.05).sleep();
-    }
-    if (lio_bridge_.mapRevision() <= previous_map_revision || !lio_bridge_.latestMap(grid)) {
-      ROS_ERROR_STREAM("Timed out waiting for generated Super-LIO occupancy grid: project_id="
-                       << project_id << " map_id=" << map_id);
-      return false;
-    }
-  }
-  map_service_.setRawMap(grid);
-  if (!map_service_.saveMap(project_id, map_id, map_name, floor_id, floor_name)) return false;
+  const auto& stage = snapshot.stagedPath();
+  if (!radar_.saveLioMap(stage, map_folder, error)) return false;
+
   double alignment_yaw_deg = 0.0;
-  if (lookupCurrentAlignmentYawDeg(alignment_yaw_deg)) {
-    if (map_service_.setMapAlignmentYaw(project_id, map_id, alignment_yaw_deg)) {
-      ROS_INFO_STREAM("Map alignment yaw saved: project_id=" << project_id
-                      << " map_id=" << map_id
-                      << " alignment_yaw_deg=" << alignment_yaw_deg);
-    }
-  } else {
-    ROS_WARN_STREAM("Map alignment yaw unavailable while saving map: project_id="
-                    << project_id << " map_id=" << map_id
-                    << " frame=map_aligned->map");
+  const bool has_alignment = lookupCurrentAlignmentYawDeg(alignment_yaw_deg);
+  const auto live_points = task_points_.list(project_id, "LIVE_MAP", "");
+  auto preview_points = task_points_.list(project_id, map_id);
+  for (const auto& point : live_points) {
+    preview_points.erase(std::remove_if(preview_points.begin(), preview_points.end(),
+        [&](const TaskPoint& saved) { return saved.id == point.id; }), preview_points.end());
+    preview_points.push_back(point);
   }
+  RoadNetwork preview_network;
+  const bool has_network = road_networks_.get(project_id, "LIVE_MAP", preview_network) ||
+      road_networks_.get(project_id, map_id, preview_network);
+  PlannedPath preview;
+  preview.project_id = project_id;
+  preview.map_id = map_id;
+  std::vector<uint8_t> raw_preview, overlay_preview, thumbnail;
+  uint32_t width = 0, height = 0;
+  const auto max_edge = static_cast<uint32_t>(saved_map_preview_max_edge_);
+  try {
+    if (!map_service_.createPathPreview(preview, "jpg", max_edge, false, nullptr, {},
+                                       raw_preview, width, height, &grid) ||
+        !map_service_.createPathPreview(preview, "jpg", max_edge, true,
+                                       has_network ? &preview_network : nullptr, preview_points,
+                                       overlay_preview, width, height, &grid, true) ||
+        !map_service_.createSquareThumbnail(grid, 128, thumbnail) ||
+        !writeBinaryFile(stage + "/preview_raw.jpg", raw_preview) ||
+        !writeBinaryFile(stage + "/preview_overlay.jpg", overlay_preview) ||
+        !writeBinaryFile(stage + "/preview_thumbnail.jpg", thumbnail)) {
+      ROS_ERROR_STREAM("Failed to stage map previews: project_id=" << project_id << " map_id=" << map_id);
+      return false;
+    }
+  } catch (const std::exception& issue) {
+    ROS_ERROR_STREAM("Failed to render staged map previews: " << issue.what());
+    return false;
+  }
+  if (!map_service_.saveMap(snapshot, grid, project_id, map_id, map_name, floor_id, floor_name,
+                            has_alignment ? &alignment_yaw_deg : nullptr)) return false;
+
   const std::vector<Region> live_regions = map_service_.allRegions(project_id, "LIVE_MAP");
   for (auto region : live_regions) {
     region.map_id = map_id;
@@ -148,7 +144,6 @@ bool SchedulerNode::saveMap(const std::string& project_id,
     ROS_INFO_STREAM("Live regions migrated to saved map: project_id=" << project_id
                     << " map_id=" << map_id << " count=" << live_regions.size());
   }
-  const std::vector<TaskPoint> live_points = task_points_.list(project_id, "LIVE_MAP", "");
   for (auto point : live_points) {
     point.map_id = map_id;
     std::string point_error;
@@ -177,55 +172,18 @@ bool SchedulerNode::saveMap(const std::string& project_id,
     }
   }
 
-  std::vector<uint8_t> raw_preview;
-  std::vector<uint8_t> overlay_preview;
-  std::vector<uint8_t> thumbnail;
-  uint32_t raw_width = 0;
-  uint32_t raw_height = 0;
-  uint32_t overlay_width = 0;
-  uint32_t overlay_height = 0;
-  RoadNetwork saved_network;
-  const bool has_saved_network = road_networks_.get(project_id, map_id, saved_network);
-  const std::vector<TaskPoint> saved_points = task_points_.list(project_id, map_id);
-  const bool raw_ok = map_service_.createPreview(
-      "jpg", static_cast<uint32_t>(saved_map_preview_max_edge_), false, nullptr,
-      saved_points,
-      raw_preview, raw_width, raw_height);
-  const bool overlay_ok = map_service_.createPreview(
-      "jpg", static_cast<uint32_t>(saved_map_preview_max_edge_), true,
-      has_saved_network ? &saved_network : nullptr,
-      saved_points,
-      overlay_preview, overlay_width, overlay_height);
-  const bool thumbnail_ok = map_service_.createSquareThumbnail(128, thumbnail);
-  const std::string raw_preview_path = map_directory + "/preview_raw.jpg";
-  const std::string overlay_preview_path = map_directory + "/preview_overlay.jpg";
-  const std::string thumbnail_path = map_directory + "/preview_thumbnail.jpg";
-  if (!raw_ok || !overlay_ok || !thumbnail_ok ||
-      !writeBinaryFile(raw_preview_path, raw_preview) ||
-      !writeBinaryFile(overlay_preview_path, overlay_preview) ||
-      !writeBinaryFile(thumbnail_path, thumbnail)) {
-    ROS_ERROR_STREAM("Failed to save map preview images: project_id=" << project_id
-                     << " map_id=" << map_id << " directory=" << map_directory);
+  if (!radar_.enterIdleMode()) {
+    ROS_WARN("Saved map is frozen, but the mapping nodes did not stop");
     return false;
   }
-  ROS_INFO_STREAM("Map preview images saved: project_id=" << project_id
-                  << " map_id=" << map_id
-                  << " raw=" << raw_preview_path << " size=" << raw_width << "x" << raw_height
-                  << " overlay=" << overlay_preview_path << " size="
-                  << overlay_width << "x" << overlay_height
-                  << " thumbnail=" << thumbnail_path << " size=128x128");
-  if (managed) {
-    if (!radar_.enterIdleMode()) {
-      ROS_WARN("Saved map is frozen, but the mapping nodes did not stop");
-      return false;
-    }
-    lio_bridge_.mappingSession("", "", "", "");
-  }
+  if (managed) lio_bridge_.mappingSession("", "", "", "");
   lio_bridge_.mappingSaved(project_id, map_id);
   return true;
 }
 
 bool SchedulerNode::deleteMap(const std::string& project_id, const std::string& map_id) {
+  std::unique_lock<std::mutex> persistence(map_persistence_mutex_, std::try_to_lock);
+  if (!persistence.owns_lock()) return false;
   const bool deleted = !project_id.empty() && map_service_.deleteMap(project_id, map_id);
   if (deleted) {
     const std::size_t removed_points = task_points_.removeByMap(project_id, map_id);

@@ -538,6 +538,8 @@ Payload:
 当前 MPC 配置下，独立指令需要自动模式、定位有效且无其他运输流程占用导航。调度向 `/in_elevator/goal` 发布
 `geometry_msgs/PoseStamped`，控制器把目标送到 `move_base` 并以 0.10 m/s 限速执行。现场操作者负责确认电梯门完全开启。MQTT 回复确认目标已转发，动作完成以现场状态为准。
 
+站点配置启用 `elevator_door_gate` 后，此独立指令会返回失败。使用自动跨层运输流程，由调度确认开门、测量门框并放行。请求和响应结构沿用本节定义。
+
 Topic:
 
 `rg/cloud/deviceCtrl/{devCode}/navigation/in_elevator/goal`
@@ -868,6 +870,8 @@ Payload:
 ### 5.4.1 人工继续任务
 
 Topic：`rg/cloud/deviceCtrl/{devCode}/task/continue`
+
+`task/start` 和 `task/continue` 支持应用提供 `requestId`。同一设备、同一指令的重投须复用原 ID。板端在调度前持久记录设备、请求 ID、动作、项目和任务，完成后记录回执。即使板端重启，重投也会返回已经记录的回执。同一个 ID 用在其他动作、项目或任务会被拒绝。若重启时仅有请求记录、尚无结果，板端提示刷新车辆状态并等待人工核对。未提供请求 ID 的旧客户端无法使用跨重启去重。
 
 ```json
 {
@@ -1234,13 +1238,9 @@ Payload:
 正常请求不会先返回 `accepted`。本地保存完成后通过 `/map/save/reply` 返回最终结果。保存流程不会访问
 文件服务器；需要上传时单独调用 `/map/upload`。保存流程执行期间拒绝其他项目上传、下载及地图保存请求。
 
-当同一 `projectId + mapId` 尚不存在，或本地 PCD 文件缺失时，保存流程调用 Super-LIO
-`/lio/get_3dmap`，在地图目录生成 `loc_<mapId>.pcd`（定位地图）和
-`plan_<mapId>.pcd`（路径规划地图）。随后调用 `/pcd2pgm/get_pgm` 将规划 PCD 转成
-`/map` 栅格地图，收到新的栅格地图后才继续保存 PGM/YAML 和预览图。
-当地图已存在且两份 PCD 完整时，保留已有 PCD，只重新生成并保存栅格地图和预览图。
-保存日志会记录两份 PCD 的文件大小以及 `elapsed_ms`。
-地图信息只在 `map_registry.json` 中登记；保存地图流程不再新增或修改 `project_index.json`。
+调度先冻结 Super-LIO 点云和累积栅格，只使用与冻结服务返回时间戳完全一致的 `/map`。每次保存都重新生成两份 PCD，并把栅格、元数据和预览图一起写入暂存目录。文件准备完成后原子发布地图目录，原有地图的文件布局和上传接口沿用现有协议。
+
+若同一地图目录已有旧版，替换成功后会把旧版留在板端状态目录的 `map_save_history/`，供现场回溯。暂存数据和历史版本都位于项目上传目录之外。保存期间允许在原有会话中重试，地图文件准备失败时保留上一版。板端状态盘需支持 Linux 目录原子交换。地图清单继续登记在 `map_registry.json`，重启时可从已发布的本地地图元数据补回未落盘的登记项。
 
 保存成功时还会在 `projects/<projectId>/map_states/<mapId>/` 生成两份 PCD、`preview_raw.jpg`、
 `preview_overlay.jpg`、`preview_thumbnail.jpg` 和 `map_metadata.json`。前两张图分别为原始栅格

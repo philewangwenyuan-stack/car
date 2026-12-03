@@ -12,6 +12,8 @@
 
 namespace tile_scheduler_cpp {
 
+class MapSaveDirectory;
+
 class MapService {
 public:
   explicit MapService(ros::NodeHandle& nh);
@@ -20,11 +22,14 @@ public:
   bool composeMap(nav_msgs::OccupancyGrid& out) const;
   bool readSavedGrid(const std::string& project_id, const std::string& map_id,
                      nav_msgs::OccupancyGrid& out) const;
-  bool saveMap(const std::string& project_id,
+  bool saveMap(MapSaveDirectory& directory,
+               const nav_msgs::OccupancyGrid& grid,
+               const std::string& project_id,
                const std::string& map_id,
-               const std::string& map_name = "",
-               const std::string& floor_id = "",
-               const std::string& floor_name = "");
+               const std::string& map_name,
+               const std::string& floor_id,
+               const std::string& floor_name,
+               const double* alignment_yaw);
   bool loadMap(const std::string& project_id, const std::string& map_id);
   bool deleteMap(const std::string& project_id, const std::string& map_id);
   bool setMapStcmPath(const std::string& project_id, const std::string& map_id, const std::string& stcm_path);
@@ -65,7 +70,7 @@ public:
                      std::vector<uint8_t>& encoded,
                      uint32_t& width,
                      uint32_t& height) const;
-  bool createSquareThumbnail(uint32_t size,
+  bool createSquareThumbnail(const nav_msgs::OccupancyGrid& grid, uint32_t size,
                              std::vector<uint8_t>& encoded) const;
   bool createPathPreview(const PlannedPath& path,
                          const std::string& format,
@@ -76,7 +81,8 @@ public:
                          std::vector<uint8_t>& encoded,
                          uint32_t& width,
                          uint32_t& height,
-                         const nav_msgs::OccupancyGrid* grid = nullptr) const;
+                         const nav_msgs::OccupancyGrid* grid = nullptr,
+                         bool include_live_regions = false) const;
   std::string activeMapId() const;
   std::string activeProjectId() const;
   std::string activeFloorName() const;
@@ -85,12 +91,12 @@ public:
 private:
   struct MapMetadata;
   std::string mapStateDir(const std::string& project_id, const std::string& map_id) const;
-  bool writeMapYamlAndPgm(const std::string& project_id, const std::string& map_id, const nav_msgs::OccupancyGrid& map) const;
+  bool writeMapYamlAndPgm(const std::string& dir, const nav_msgs::OccupancyGrid& map) const;
   bool loadRegions();
   bool saveRegionsLocked() const;
   bool loadMapRegistry();
   bool saveMapRegistryLocked() const;
-  bool writeMapDescriptionLocked(const MapMetadata& metadata) const;
+  bool writeMapDescriptionLocked(const MapMetadata& metadata, const std::string& output_directory = "") const;
   bool readMapDescription(const std::string& project_id,
                           const std::string& map_id,
                           MapMetadata& metadata) const;
@@ -106,6 +112,7 @@ private:
     uint64_t created_at_ms{0};
     bool alignment_yaw_available{false};
     double alignment_yaw_deg{0.0};
+    bool local_snapshot{false};
   };
 
   mutable std::mutex mutex_;

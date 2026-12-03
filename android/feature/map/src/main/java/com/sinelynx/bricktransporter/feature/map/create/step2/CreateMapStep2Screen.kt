@@ -1,6 +1,5 @@
 package com.sinelynx.bricktransporter.feature.map.create.step2
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,7 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
+import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -364,10 +363,7 @@ private fun CreateMapEditingCanvas(
     onRemoveArea: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 缓存解码后的地图位图
-    val bitmap = remember(raster.bytes) {
-        BitmapFactory.decodeByteArray(raster.bytes, 0, raster.bytes.size)?.asImageBitmap()
-    }
+    val bitmap = rememberMapBitmap(raster.bytes)
     
     // 物理画布的实时像素宽高尺寸
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }

@@ -128,6 +128,7 @@ def main():
                     persist_state_dir=str(state), device_code="LOCAL_ROAD_TEST",
                     odom_topic="/lio/robo/odom",
                     lio_registration_gate_enabled=True,
+                    mpc_elevator_navigation=True, elevator_door_gate=True,
                     mqtt_status_period_sec=.20,
                     require_road_network_costmap=True, mqtt_enabled=True,
                     mqtt_use_ros_transport=True, mqtt_network_latency_enabled=False,
@@ -151,6 +152,7 @@ def main():
                     make_plan_add_unreachable_goal=False,
                 ))
                 health = []
+                direct_elevator_replies, elevator_goals = [], []
 
                 def reply(message):
                     data = json.loads(message.data)
@@ -160,6 +162,8 @@ def main():
                     reported = payload.get("reported", {})
                     if "radarLocalizationMessage" in reported:
                         health.append(reported)
+                    if data["topic"].endswith("/navigation/in_elevator/goal/reply"):
+                        direct_elevator_replies.append(payload)
                     if data["topic"].endswith("/reply"):
                         if payload.get("requestId"):
                             replies[payload["requestId"]] = payload
@@ -167,6 +171,7 @@ def main():
                     rospy.Subscriber("/tile_navigation_map", OccupancyGrid, grids.append),
                     rospy.Subscriber("/tile_scheduler/mqtt/outgoing", String, reply),
                     rospy.Subscriber("/move_base_simple/goal", PoseStamped, goals.append),
+                    rospy.Subscriber("/in_elevator/goal", PoseStamped, elevator_goals.append),
                     rospy.Subscriber("/move_base/PosePlanner/plan", RosPath, plans.append),
                 ] + [
                     rospy.Subscriber(f"/move_base/{layer}_costmap/static_layer/applied_map", Time,
@@ -203,6 +208,12 @@ def main():
                     assert completed(request_id)["result"] == "success", replies[request_id]
 
                 select_floor("f1", "floor-one", verify_pairing=True)
+                send("navigation/in_elevator/goal", "unverified-entry", frameId="map",
+                     x=7, y=3, headingDeg=0)
+                wait(lambda: direct_elevator_replies)
+                assert direct_elevator_replies[-1]["result"] == "failed"
+                assert "automatic elevator workflow" in direct_elevator_replies[-1]["message"]
+                assert not elevator_goals
                 send("navigation/goal", "no-road", x=7, y=3, headingDeg=0)
                 assert completed("no-road")["result"] != "success"
                 assert not goals
@@ -253,6 +264,7 @@ def main():
                 assert len(goals) == 1
                 print("PASS: both costmaps applied the road raster, walls/unknown kept, outside and stale-floor goals blocked")
                 print("PASS: exact diagnostic pairing, stable localization, sustained bad quality, jump, dropout and fresh relocalization")
+                print("PASS: the standalone elevator command cannot bypass verified entry")
             except Exception:
                 print("isolated process status:", [process.poll() for process in processes])
                 print("fixture map and acknowledgement counts:", len(grids), {layer: len(stamps) for layer, stamps in applied.items()})

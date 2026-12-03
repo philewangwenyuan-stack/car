@@ -16,6 +16,7 @@
 namespace tile_scheduler_cpp {
 
 class SchedulerNode;
+class TaskCommandJournal;
 
 class MqttBridge {
 public:
@@ -47,6 +48,7 @@ private:
                                  const std::string& request_payload,
                                  int configured_max_points);
   void handleCommand(const std::string& topic, const std::string& payload);
+  void handleTaskDispatch(const std::string& action, const std::string& payload);
   bool startProjectTransfer(bool upload,
                             const std::string& project_id,
                             const std::string& same_name_policy,
@@ -111,6 +113,8 @@ private:
   mutable uint64_t last_status_log_ms_{0};
   mutable std::mutex traffic_log_mutex_;
   std::mutex project_transfer_mutex_;
+  std::mutex task_dispatch_mutex_;
+  std::unique_ptr<TaskCommandJournal> task_command_journal_;
   std::thread project_transfer_thread_;
   bool project_transfer_running_{false};
   std::atomic<bool> network_latency_running_{false};

@@ -329,6 +329,7 @@ class MonitorViewModel @Inject constructor(
     private val cameraControlMutex = Mutex()
     private var cameraControlDeviceId: String? = null
     private val modeSwitchJobs = mutableMapOf<String, Job>()
+    private val taskDispatchJobs = mutableMapOf<String, Job>()
     private val lightingControlJobs = mutableMapOf<String, Job>()
     private val elevatorReleaseInFlight = mutableSetOf<String>()
     private val globalPathJobs = mutableMapOf<String, Job>()
@@ -710,6 +711,8 @@ class MonitorViewModel @Inject constructor(
     fun onEnter() {
         modeSwitchJobs.values.forEach(Job::cancel)
         modeSwitchJobs.clear()
+        taskDispatchJobs.values.forEach(Job::cancel)
+        taskDispatchJobs.clear()
         lightingControlJobs.values.forEach(Job::cancel)
         lightingControlJobs.clear()
         _uiState.update { current ->
@@ -1157,6 +1160,7 @@ class MonitorViewModel @Inject constructor(
      * @param deviceId 需要开始任务的设备编码。
      */
     fun startTaskForDevice(deviceId: String) {
+        if (taskDispatchJobs[deviceId]?.isActive == true) return
         if (_uiState.value.devices.none { it.id == deviceId }) return
         if (!messageGateway.isConnected()) {
             ToastUtils.showError("设备未连接，无法开始任务")
@@ -1170,6 +1174,7 @@ class MonitorViewModel @Inject constructor(
         val pathRequestGeneration = prepareGlobalPathRequest(deviceId, taskId)
         executeTaskAfterEnsuringAutomaticMode(
             deviceId = deviceId,
+            taskId = taskId,
             successMessage = "开始运输指令发送成功",
             sendTask = { messageGateway.startTask(deviceId, taskId) },
             onTaskSuccess = { startGlobalPathPolling(deviceId, taskId, pathRequestGeneration) },
@@ -1182,6 +1187,7 @@ class MonitorViewModel @Inject constructor(
      * @param deviceId 需要继续任务的设备编码。
      */
     fun continueTaskForDevice(deviceId: String) {
+        if (taskDispatchJobs[deviceId]?.isActive == true) return
         if (_uiState.value.devices.none { it.id == deviceId }) return
         if (!messageGateway.isConnected()) {
             ToastUtils.showError("设备未连接，无法继续任务")
@@ -1195,6 +1201,7 @@ class MonitorViewModel @Inject constructor(
         val pathRequestGeneration = prepareGlobalPathRequest(deviceId, taskId)
         executeTaskAfterEnsuringAutomaticMode(
             deviceId = deviceId,
+            taskId = taskId,
             successMessage = "继续运输指令发送成功",
             sendTask = { messageGateway.continueTask(deviceId, taskId) },
             onTaskSuccess = { startGlobalPathPolling(deviceId, taskId, pathRequestGeneration) },
@@ -1527,6 +1534,7 @@ class MonitorViewModel @Inject constructor(
     /** 开始/继续任务前确保自动模式；模式失败或超时仍按业务约定发送任务命令。 */
     private fun executeTaskAfterEnsuringAutomaticMode(
         deviceId: String,
+        taskId: String,
         successMessage: String,
         sendTask: suspend () -> Result<Unit>,
         onTaskSuccess: () -> Unit,
@@ -1539,14 +1547,21 @@ class MonitorViewModel @Inject constructor(
             return
         }
         val device = _uiState.value.devices.firstOrNull { it.id == deviceId } ?: return
+        val dispatch: suspend () -> Unit = {
+            if (currentTaskIds[deviceId] == taskId) {
+                sendTaskWithToast(successMessage, sendTask, onTaskSuccess)
+            } else {
+                ToastUtils.showError("车辆任务已变化，请核对后再操作")
+            }
+        }
         if (device.controlMode == DeviceControlMode.AUTOMATIC) {
-            viewModelScope.launch { sendTaskWithToast(successMessage, sendTask, onTaskSuccess) }
+            taskDispatchJobs[deviceId] = viewModelScope.launch { dispatch() }
             return
         }
 
         modeSwitchJobs.remove(deviceId)?.cancel()
         prepareControlModeSwitch(deviceId, DeviceControlMode.AUTOMATIC)
-        modeSwitchJobs[deviceId] = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val confirmation = publishControlModeAndAwaitConfirmation(
                 deviceId = deviceId,
                 targetMode = DeviceControlMode.AUTOMATIC,
@@ -1558,8 +1573,10 @@ class MonitorViewModel @Inject constructor(
                 return@launch
             }
             modeSwitchJobs.remove(deviceId)
-            sendTaskWithToast(successMessage, sendTask, onTaskSuccess)
+            dispatch()
         }
+        modeSwitchJobs[deviceId] = job
+        taskDispatchJobs[deviceId] = job
     }
 
     private fun prepareControlModeSwitch(deviceId: String, targetMode: DeviceControlMode) {
@@ -1604,7 +1621,14 @@ class MonitorViewModel @Inject constructor(
                 ToastUtils.showSuccess(successMessage)
                 onTaskSuccess()
             },
-            onFailure = { ToastUtils.showError(it.message ?: "指令发送失败") },
+            onFailure = {
+                val message = if (it is TimeoutCancellationException) {
+                    "未收到任务回执，请刷新车辆状态后再操作"
+                } else {
+                    it.message ?: "指令发送失败"
+                }
+                ToastUtils.showError(message)
+            },
         )
     }
 

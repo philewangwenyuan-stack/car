@@ -151,6 +151,14 @@ void SchedulerNode::tick(const ros::TimerEvent&) {
     invalidateNavigationMap();
   }
   const SchedulerState before = task_manager_.state();
+  if (elevator_door_gate_ && transport_phase == TransportPhase::EnteringElevator &&
+      before == SchedulerState::Running) {
+    std::string error;
+    if (!checkElevatorDoorEntry(false, error)) {
+      handleElevatorFailure(error, 0);
+      return;
+    }
+  }
   const RobotStatus robot = currentStatus();
   chassis_.traceContext(task_manager_.runtimeStatus(), robot, latest_path_);
   if (task_manager_.tick(robot)) {

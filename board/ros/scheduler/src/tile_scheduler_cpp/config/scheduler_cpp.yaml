@@ -48,6 +48,11 @@ navigation_max_speed_mps: 1.0
 navigation_max_speed_limit_mps: 3.0
 # 指定位置控制：MQTT /navigation/in_elevator/goal 转发到该 ROS 话题。
 in_elevator_goal_topic: /in_elevator/goal
+# 实测并录包验证每层门框后，在站点 override_config 启用进梯门框引导。
+elevator_door_gate: false
+elevator_door_scan_topic: /scan  # Super-LIO 从 MID-360 生成的实时平面扫描。
+elevator_door_min_clearance_m: 0.10  # 每侧预测净空，包含测量/跟踪余量，现场验收后设置。
+elevator_doors: []  # 每项填写 project_id、map_id、parking_point_id、x、y、yaw、width。
 # 目标楼层到站并开门后调用一次；success=true 表示出梯动作完成。
 out_elevator_trigger_service: /out_elevator/trigger
 # 导航约束地图：路网外、裁剪区外和障碍区内写为占用。

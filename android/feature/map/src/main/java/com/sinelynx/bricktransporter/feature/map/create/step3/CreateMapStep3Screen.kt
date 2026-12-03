@@ -1,6 +1,5 @@
 package com.sinelynx.bricktransporter.feature.map.create.step3
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -52,12 +50,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
+import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -96,8 +93,6 @@ import com.sinelynx.bricktransporter.feature.map.create.model.MapWorldPoint
 import com.sinelynx.bricktransporter.feature.map.create.model.MapCoordinateTransformer
 import com.sinelynx.bricktransporter.feature.map.create.model.MapPixelPoint
 import com.sinelynx.bricktransporter.feature.map.create.model.buildRoadCoveragePolygon
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -1267,12 +1262,7 @@ private fun CreateMapRegionCanvas(
     modifier: Modifier = Modifier
 ) {
     val raster = draft.raster
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = raster.bytes) {
-        val imageBytes = raster.bytes
-        value = withContext(Dispatchers.Default) {
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)?.asImageBitmap()
-        }
-    }
+    val bitmap = rememberMapBitmap(raster.bytes)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var mapZoom by remember(raster.bytes) { mutableStateOf(1f) }
     var mapPan by remember(raster.bytes) { mutableStateOf(Offset.Zero) }

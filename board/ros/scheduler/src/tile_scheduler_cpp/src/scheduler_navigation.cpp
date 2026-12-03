@@ -433,6 +433,10 @@ bool SchedulerNode::publishInElevatorGoal(double x,
   goal.pose.orientation.y = qy / norm;
   goal.pose.orientation.z = qz / norm;
   goal.pose.orientation.w = qw / norm;
+  if (elevator_door_gate_) {
+    error = "verified elevator entry requires the automatic elevator workflow";
+    return false;
+  }
   if (mpc_elevator_navigation_) {
     std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
     if (!radar_lock) {

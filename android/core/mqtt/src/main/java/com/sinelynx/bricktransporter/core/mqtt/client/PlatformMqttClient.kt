@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -932,21 +933,24 @@ class PlatformMqttClient @Inject constructor(
         } else encoded
         val replyTopic = MqttTopics.reply(topic)
         mqttManager.subscribe(replyTopic, qos = 1)
-        coroutineScope {
-            val response = async(start = CoroutineStart.UNDISPATCHED) {
-                withTimeout(timeoutMs) {
-                    mqttManager.incomingMessages.mapNotNull { message ->
-                        if (message.topic != replyTopic) return@mapNotNull null
-                        (protocol.decode(message.topic, message.payload, productCode) as? MqttEvent.CommandReply)?.data
-                            ?.takeIf { !correlated || it.requestId == requestId }
-                    }.first()
-                }
+        val response = CompletableDeferred<CommandReplyData>()
+        val registration = mqttManager.addMessageListener { receivedTopic, bytes ->
+            if (receivedTopic == replyTopic && !response.isCompleted) {
+                val reply = (protocol.decode(receivedTopic, bytes, productCode) as? MqttEvent.CommandReply)?.data
+                if (reply != null && (!correlated || reply.requestId == requestId)) response.complete(reply)
             }
-            mqttManager.publish(topic, wirePayload, qos = 1)
-            response.await().also {
+        }
+        try {
+            ensureDeviceRegistryUnchanged(registryGeneration)
+            withTimeout(timeoutMs) {
+                mqttManager.publish(topic, wirePayload, qos = 1)
+                response.await()
+            }.also {
                 ensureDeviceRegistryUnchanged(registryGeneration)
                 check(it.isSuccess) { it.message }
             }
+        } finally {
+            registration.close()
         }
     }
 

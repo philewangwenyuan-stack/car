@@ -520,6 +520,20 @@ bool SchedulerNode::startElevatorPickup(std::string& error) {
       handleElevatorFailure(request_error, elevator_task_id);
       return;
     }
+    ElevatorMotionGoal enter_goal = source_binding.enter_goal;
+    if (elevator_door_gate_) {
+      {
+        std::lock_guard<std::mutex> lock(elevator_mutex_);
+        elevator_workflow_message_ = "verifying open elevator doorway";
+      }
+      if (!mpc_elevator_navigation_ || !prepareElevatorDoorEntry(task, source_binding, enter_goal, request_error)) {
+        if (!elevator_cancel_.load()) {
+          handleElevatorFailure(mpc_elevator_navigation_ ? request_error : "elevator door guidance requires MPC",
+                                elevator_task_id);
+        }
+        return;
+      }
+    }
     {
       std::lock_guard<std::mutex> lock(elevator_mutex_);
       elevator_stage_ = ElevatorStage::Entering;
@@ -528,7 +542,7 @@ bool SchedulerNode::startElevatorPickup(std::string& error) {
     }
     if (elevator_cancel_.load()) return;
     std::string motion_error;
-    if (!source_binding.exit_point_id.empty()) {
+    if (!elevator_door_gate_ && !source_binding.exit_point_id.empty()) {
       if (!prepareTransportGoal(source_binding.map_id, source_binding.elevator_point_id,
                                 TransportPhase::EnteringElevator, motion_error) ||
           !startPlannedPath()) {
@@ -539,7 +553,7 @@ bool SchedulerNode::startElevatorPickup(std::string& error) {
       }
       return;
     }
-    if (!startElevatorMotion(source_binding.enter_goal,
+    if (!startElevatorMotion(enter_goal,
                              TransportPhase::EnteringElevator,
                              "elevator_door_open_entering",
                              motion_error)) {
@@ -698,6 +712,17 @@ bool SchedulerNode::startElevatorMotion(const ElevatorMotionGoal& motion_goal,
       tracked_goal.header.stamp = goal.header.stamp;
     } catch (const tf2::TransformException& issue) {
       error = std::string("elevator goal transform unavailable: ") + issue.what();
+      return false;
+    }
+  }
+  if (elevator_door_gate_ && phase == TransportPhase::EnteringElevator) {
+    if (!publishNavigationMap(task.project_id, map_id, error, &tracked_goal.pose.position, true) ||
+        !checkElevatorDoorEntry(false, error) || elevator_cancel_.load() || emergency_stop_active_.load()) {
+      if (elevator_cancel_.load() || emergency_stop_active_.load()) error = "elevator entry cancelled";
+      return false;
+    }
+    if (!lio_bridge_.readyForMap(task.project_id, map_id)) {
+      error = "localization lost before verified elevator entry";
       return false;
     }
   }
@@ -1379,9 +1404,13 @@ void SchedulerNode::handleTransportLegCompleted() {
       handleElevatorFailure(elevator_error, 0);
     }
   } else if (phase == TransportPhase::EnteringElevator) {
+    std::string elevator_error;
+    if (elevator_door_gate_ && !checkElevatorDoorEntry(true, elevator_error)) {
+      handleElevatorFailure(elevator_error, 0);
+      return;
+    }
     task_manager_.pauseFor(OperationState::Parking,
                            "vehicle_entered_elevator");
-    std::string elevator_error;
     if (!startElevatorTravel(elevator_error)) {
       handleElevatorFailure(elevator_error, 0);
     }

@@ -3,6 +3,7 @@
 #include "tile_scheduler_cpp/lio_bridge.hpp"
 #include "tile_scheduler_cpp/chassis_controller.hpp"
 #include "tile_scheduler_cpp/elevator_client.hpp"
+#include "tile_scheduler_cpp/elevator_door.hpp"
 #include "tile_scheduler_cpp/file_management_client.hpp"
 #include "tile_scheduler_cpp/map_service.hpp"
 #include "tile_scheduler_cpp/mqtt_bridge.hpp"
@@ -18,6 +19,7 @@
 
 #include <nav_msgs/Path.h>
 #include <ros/ros.h>
+#include <sensor_msgs/LaserScan.h>
 #include <std_msgs/Float32.h>
 #include <std_msgs/Int8.h>
 #include <tf2_ros/buffer.h>
@@ -25,6 +27,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -313,6 +316,13 @@ private:
                            TransportPhase phase,
                            const std::string& reason,
                            std::string& error);
+  bool prepareElevatorDoorEntry(const TaskConfig& task, const ParkingPointBinding& binding,
+                                ElevatorMotionGoal& goal, std::string& error);
+  sensor_msgs::LaserScan::ConstPtr recentElevatorDoorScan(const ros::Time& after);
+  bool observeElevatorDoor(const sensor_msgs::LaserScan::ConstPtr& scan,
+                           const DoorGeometry& nominal, DoorGeometry& door, std::string& error);
+  bool elevatorDoorPassageAtVehicle(const DoorGeometry& door, DoorPassage& passage, std::string& error);
+  bool checkElevatorDoorEntry(bool require_full_clearance, std::string& error);
   bool triggerElevatorExit(std::string& error);
   bool dispatchAfterElevatorExit(std::string& error);
   void handleElevatorFailure(const std::string& error, int64_t task_id);
@@ -336,6 +346,7 @@ private:
   tf2_ros::TransformListener tf_listener_;
   LioBridge lio_bridge_;
   bool manualRadarChangeAllowed() const;
+  std::mutex map_persistence_mutex_;
   std::mutex radar_lifecycle_mutex_;
   std::string loaded_localization_version_;
   MapService map_service_;
@@ -430,6 +441,16 @@ private:
   ParkingPointBinding selected_source_elevator_;
   ParkingPointBinding selected_target_elevator_;
   bool elevator_toward_loading_{false};
+  bool elevator_door_gate_{false};
+  double elevator_door_min_clearance_m_{0.10};
+  ros::Subscriber elevator_door_scan_sub_;
+  std::mutex elevator_door_mutex_;
+  std::deque<sensor_msgs::LaserScan::ConstPtr> elevator_door_scans_;
+  DoorGeometry elevator_door_reference_;
+  DoorGeometry elevator_door_calibration_;
+  ros::Time elevator_door_last_accepted_;
+  bool elevator_door_monitoring_{false};
+  bool elevator_door_cleared_{false};
 };
 
 }  // namespace tile_scheduler_cpp

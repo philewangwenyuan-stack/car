@@ -44,6 +44,7 @@ inline bool writeBinaryFile(const std::string& path,
   if (!output) return false;
   output.write(reinterpret_cast<const char*>(data.data()),
                static_cast<std::streamsize>(data.size()));
+  output.close();
   return output.good();
 }
 

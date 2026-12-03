@@ -1,5 +1,7 @@
 #include "tile_scheduler_cpp/map_service.hpp"
+#include "tile_scheduler_cpp/map_save_directory.hpp"
 
+#include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
@@ -8,6 +10,7 @@
 #include <cctype>
 #include <dirent.h>
 #include <fstream>
+#include <iomanip>
 #include <iterator>
 #include <cmath>
 #include <chrono>
@@ -305,21 +308,28 @@ bool MapService::readSavedGrid(const std::string& project_id, const std::string&
       readMapYamlAndPgm(project_id, map_id, out);
 }
 
-bool MapService::saveMap(const std::string& project_id,
+bool MapService::saveMap(MapSaveDirectory& directory,
+                         const nav_msgs::OccupancyGrid& grid,
+                         const std::string& project_id,
                          const std::string& map_id,
                          const std::string& map_name,
                          const std::string& floor_id,
-                         const std::string& floor_name) {
+                         const std::string& floor_name,
+                         const double* alignment_yaw) {
+  if (map_id.empty() || !writeMapYamlAndPgm(directory.stagedPath() + "/raw_grid", grid)) return false;
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!has_map_ || map_id.empty()) {
-    return false;
+  const auto key = objectKey(project_id, map_id);
+  for (const auto& entry : map_registry_) {
+    if (entry.first != key && safePathSegment(entry.second.project_id) == safePathSegment(project_id) &&
+        safePathSegment(entry.second.map_id) == safePathSegment(map_id)) {
+      ROS_ERROR("Map snapshot path is shared with a different registered map");
+      return false;
+    }
   }
-  if (!writeMapYamlAndPgm(project_id, map_id, raw_map_)) {
-    return false;
-  }
-  active_map_id_ = map_id;
-  active_project_id_ = project_id;
-  MapMetadata& metadata = map_registry_[objectKey(project_id, map_id)];
+  const auto existing = map_registry_.find(key);
+  const bool replacing = existing != map_registry_.end();
+  const MapMetadata previous = replacing ? existing->second : MapMetadata{};
+  MapMetadata metadata = previous;
   metadata.project_id = project_id;
   metadata.map_id = map_id;
   metadata.map_name = map_name.empty() ? map_id : map_name;
@@ -327,8 +337,33 @@ bool MapService::saveMap(const std::string& project_id,
   metadata.floor_name = floor_name.empty() ? floor_id : floor_name;
   if (metadata.stcm_path.empty()) metadata.stcm_path = stcmPathForMap(project_id, map_id);
   if (metadata.created_at_ms == 0) metadata.created_at_ms = nowMs();
-  if (!writeMapDescriptionLocked(metadata)) return false;
-  return saveMapRegistryLocked();
+  metadata.local_snapshot = true;
+  metadata.alignment_yaw_available = alignment_yaw != nullptr;
+  metadata.alignment_yaw_deg = alignment_yaw ? *alignment_yaw : 0.0;
+  if (!writeMapDescriptionLocked(metadata, directory.stagedPath())) return false;
+  if (!directory.publish()) {
+    ROS_ERROR_STREAM("Map snapshot publish failed: " << directory.error());
+    return false;
+  }
+  map_registry_[key] = metadata;
+  if (!saveMapRegistryLocked()) {
+    if (directory.rollback()) {
+      if (replacing) map_registry_[key] = previous;
+      else map_registry_.erase(key);
+    } else {
+      ROS_ERROR("Map snapshot rollback failed; published directory remains complete");
+    }
+    return false;
+  }
+  raw_map_ = grid;
+  raw_map_.header.frame_id = "map";
+  raw_map_.info.origin.orientation = geometry_msgs::Quaternion();
+  raw_map_.info.origin.orientation.w = 1.0;
+  has_map_ = true;
+  active_map_id_ = map_id;
+  active_project_id_ = project_id;
+  ++map_version_;
+  return true;
 }
 
 bool MapService::loadMap(const std::string& project_id, const std::string& map_id) {
@@ -735,16 +770,10 @@ bool MapService::createPreview(const std::string& format,
                            encoded, width, height);
 }
 
-bool MapService::createSquareThumbnail(uint32_t size,
+bool MapService::createSquareThumbnail(const nav_msgs::OccupancyGrid& grid, uint32_t size,
                                        std::vector<uint8_t>& encoded) const {
   if (size == 0) return false;
-  std::vector<uint8_t> source;
-  uint32_t width = 0;
-  uint32_t height = 0;
-  if (!createPreview("jpg", size, false, nullptr, {}, source, width, height)) {
-    return false;
-  }
-  cv::Mat image = cv::imdecode(source, cv::IMREAD_COLOR);
+  const cv::Mat image = mapToBgrImage(grid);
   if (image.empty()) return false;
   const double scale = std::min(static_cast<double>(size) / image.cols,
                                 static_cast<double>(size) / image.rows);
@@ -771,8 +800,9 @@ bool MapService::createPathPreview(const PlannedPath& path,
                                    std::vector<uint8_t>& encoded,
                                    uint32_t& width,
                                    uint32_t& height,
-                                   const nav_msgs::OccupancyGrid* grid) const {
-  nav_msgs::OccupancyGrid map;
+                                    const nav_msgs::OccupancyGrid* grid,
+                                    bool include_live_regions) const {
+  nav_msgs::OccupancyGrid current_map;
   std::vector<Region> works;
   std::vector<Region> obstacles;
   std::vector<Region> erases;
@@ -782,11 +812,12 @@ bool MapService::createPathPreview(const PlannedPath& path,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!grid && !has_map_) return false;
-    map = grid ? *grid : raw_map_;
+    if (!grid) current_map = raw_map_;
     const std::string preview_project = path.project_id.empty() ? active_project_id_ : path.project_id;
     const std::string preview_map = path.map_id.empty() ? active_map_id_ : path.map_id;
     auto belongs = [&](const Region& region) {
-      return region.project_id == preview_project && region.map_id == preview_map;
+      return region.project_id == preview_project &&
+          (region.map_id == preview_map || (include_live_regions && region.map_id == "LIVE_MAP"));
     };
     for (const auto& kv : work_regions_) {
       if (belongs(kv.second)) works.push_back(kv.second);
@@ -808,6 +839,7 @@ bool MapService::createPathPreview(const PlannedPath& path,
     }
   }
 
+  const auto& map = grid ? *grid : current_map;
   cv::Mat image = mapToBgrImage(map);
   if (include_overlay) {
     if (road_network != nullptr && road_network->points.size() >= 3U) {
@@ -1009,10 +1041,10 @@ std::string MapService::mapStateDir(const std::string& project_id, const std::st
          safePathSegment(map_id) + "/raw_grid";
 }
 
-bool MapService::writeMapYamlAndPgm(const std::string& project_id,
-                                    const std::string& map_id,
+bool MapService::writeMapYamlAndPgm(const std::string& dir,
                                     const nav_msgs::OccupancyGrid& map) const {
-  const std::string dir = mapStateDir(project_id, map_id);
+  if (map.info.width == 0 || map.info.height == 0 ||
+      map.data.size() != static_cast<std::size_t>(map.info.width) * map.info.height) return false;
   if (!ensureDir(dir)) {
     ROS_ERROR_STREAM("Failed to create map state directory: " << dir);
     return false;
@@ -1025,13 +1057,16 @@ bool MapService::writeMapYamlAndPgm(const std::string& project_id,
     return false;
   }
   pgm << "P5\n" << map.info.width << " " << map.info.height << "\n255\n";
-  for (int y = static_cast<int>(map.info.height) - 1; y >= 0; --y) {
+  std::vector<uint8_t> row(map.info.width);
+  for (uint32_t y = map.info.height; y > 0; --y) {
     for (uint32_t x = 0; x < map.info.width; ++x) {
-      const auto idx = static_cast<std::size_t>(y) * map.info.width + x;
-      const uint8_t pixel = occupancyToPgm(map.data.at(idx));
-      pgm.write(reinterpret_cast<const char*>(&pixel), 1);
+      const auto idx = static_cast<std::size_t>(y - 1) * map.info.width + x;
+      row[x] = occupancyToPgm(map.data[idx]);
     }
+    pgm.write(reinterpret_cast<const char*>(row.data()), row.size());
   }
+  pgm.close();
+  if (!pgm) return false;
 
   const std::string yaml_path = dir + "/map.yaml";
   std::ofstream yaml(yaml_path);
@@ -1039,12 +1074,13 @@ bool MapService::writeMapYamlAndPgm(const std::string& project_id,
     ROS_ERROR_STREAM("Failed to write " << yaml_path);
     return false;
   }
-  yaml << "image: map.pgm\n";
+  yaml << std::setprecision(17) << "image: map.pgm\n";
   yaml << "resolution: " << map.info.resolution << "\n";
   yaml << "origin: [" << map.info.origin.position.x << ", "
        << map.info.origin.position.y << ", 0.0]\n";
   yaml << "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n";
-  return true;
+  yaml.close();
+  return static_cast<bool>(yaml);
 }
 
 bool MapService::readMapYamlAndPgm(const std::string& project_id,
@@ -1123,7 +1159,7 @@ bool MapService::loadMapRegistry() {
       metadata.created_at_ms = node.get<uint64_t>("createdAt", 0);
       metadata.alignment_yaw_available = node.get<bool>("alignmentYawAvailable", false);
       metadata.alignment_yaw_deg = node.get<double>("alignmentYawDeg", 0.0);
-      if (!metadata.alignment_yaw_available &&
+      if (!node.get_optional<bool>("alignmentYawAvailable") &&
           node.get_optional<double>("alignmentYawDeg")) {
         metadata.alignment_yaw_available = true;
       }
@@ -1131,6 +1167,49 @@ bool MapService::loadMapRegistry() {
     }
   } catch (const std::exception&) {
     ROS_INFO_STREAM("Map registry not present yet: " << persist_state_dir_ << "/map_registry.json");
+  }
+  // The directory is the commit record if a restart happened before the
+  // registry rename. Legacy and downloaded maps retain their existing loader.
+  namespace fs = boost::filesystem;
+  const auto projects = fs::path(persist_state_dir_) / "projects";
+  try {
+    if (!fs::is_directory(projects)) return true;
+    for (const auto& project : fs::directory_iterator(projects)) {
+      if (!fs::is_directory(project.symlink_status())) continue;
+      const auto maps = project.path() / "map_states";
+      if (!fs::is_directory(fs::symlink_status(maps))) continue;
+      for (const auto& directory : fs::directory_iterator(maps)) {
+        if (!fs::is_directory(directory.symlink_status())) continue;
+        boost::property_tree::ptree node;
+        try {
+          boost::property_tree::read_json((directory.path() / "map_metadata.json").string(), node);
+        } catch (const boost::property_tree::json_parser_error&) {
+          continue;
+        }
+        if (node.get<std::string>("localSnapshot", "") != "true") continue;
+        const auto project_id = node.get<std::string>("projectId", "");
+        const auto map_id = node.get<std::string>("mapId", "");
+        const auto name = safePathSegment(map_id);
+        if (project_id.empty() || map_id.empty() || safePathSegment(project_id) != project.path().filename().string() ||
+            name != directory.path().filename().string()) continue;
+        const auto& path = directory.path();
+        if (!fs::is_regular_file(path / ("loc_" + name + ".pcd")) ||
+            !fs::is_regular_file(path / ("plan_" + name + ".pcd")) ||
+            !fs::is_regular_file(path / "raw_grid/map.pgm") ||
+            !fs::is_regular_file(path / "raw_grid/map.yaml")) continue;
+        MapMetadata metadata;
+        if (readMapDescription(project_id, map_id, metadata)) {
+          const auto key = objectKey(project_id, map_id);
+          const auto existing = map_registry_.find(key);
+          if (existing != map_registry_.end() && !existing->second.stcm_path.empty()) {
+            metadata.stcm_path = existing->second.stcm_path;
+          }
+          map_registry_[key] = metadata;
+        }
+      }
+    }
+  } catch (const fs::filesystem_error& error) {
+    ROS_WARN_STREAM("Could not recover all locally saved map snapshots: " << error.what());
   }
   return true;
 }
@@ -1168,10 +1247,11 @@ bool MapService::saveMapRegistryLocked() const {
   return true;
 }
 
-bool MapService::writeMapDescriptionLocked(const MapMetadata& metadata) const {
-  const std::string directory = persist_state_dir_ + "/projects/" +
+bool MapService::writeMapDescriptionLocked(const MapMetadata& metadata,
+                                          const std::string& output_directory) const {
+  const std::string directory = output_directory.empty() ? persist_state_dir_ + "/projects/" +
       safePathSegment(metadata.project_id) + "/map_states/" +
-      safePathSegment(metadata.map_id);
+      safePathSegment(metadata.map_id) : output_directory;
   if (!ensureDir(directory)) return false;
   boost::property_tree::ptree root;
   root.put("projectId", metadata.project_id);
@@ -1180,6 +1260,7 @@ bool MapService::writeMapDescriptionLocked(const MapMetadata& metadata) const {
   root.put("floorId", metadata.floor_id);
   root.put("floorName", metadata.floor_name);
   root.put("createdAt", metadata.created_at_ms);
+  if (metadata.local_snapshot) root.put("localSnapshot", true);
   root.put("alignmentYawAvailable", metadata.alignment_yaw_available);
   root.put("alignmentYawDeg", metadata.alignment_yaw_deg);
   root.put("thumbnail", "preview_thumbnail.jpg");
@@ -1214,6 +1295,8 @@ bool MapService::readMapDescription(const std::string& project_id,
     metadata.floor_id = root.get<std::string>("floorId", "");
     metadata.floor_name = root.get<std::string>("floorName", metadata.floor_id);
     metadata.created_at_ms = root.get<uint64_t>("createdAt", 0);
+    metadata.stcm_path = stcmPathForMap(project_id, map_id);
+    metadata.local_snapshot = root.get<std::string>("localSnapshot", "") == "true";
     metadata.alignment_yaw_available =
         root.get<bool>("alignmentYawAvailable", false);
     metadata.alignment_yaw_deg = root.get<double>("alignmentYawDeg", 0.0);

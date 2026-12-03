@@ -2,6 +2,7 @@
 #include "tile_scheduler_cpp/mqtt_bridge.hpp"
 
 #include "tile_scheduler_cpp/scheduler_node.hpp"
+#include "tile_scheduler_cpp/task_command_journal.hpp"
 
 #include <sensor_msgs/point_cloud2_iterator.h>
 
@@ -1234,6 +1235,9 @@ private:
 MqttBridge::MqttBridge(ros::NodeHandle& nh, ros::NodeHandle& pnh, SchedulerNode& scheduler)
     : nh_(nh), pnh_(pnh), scheduler_(scheduler) {
   pnh_.param<bool>("mqtt_enabled", enabled_, false);
+  std::string state_directory;
+  pnh_.param<std::string>("persist_state_dir", state_directory, "temp/tile_scheduler_state");
+  task_command_journal_.reset(new TaskCommandJournal(state_directory));
   bool simulation = false;
   pnh_.param("simulation", simulation, false);
   if (simulation) pnh_.param("sim_app_robot_marker_heading_offset_deg", robot_marker_heading_offset_deg_, 0.0);
@@ -2050,6 +2054,59 @@ bool MqttBridge::startTaskSetIdWorkflow(const std::string& project_id,
   return true;
 }
 
+void MqttBridge::handleTaskDispatch(const std::string& action, const std::string& payload) {
+  std::lock_guard<std::mutex> lock(task_dispatch_mutex_);
+  const auto reply_topic = commandResponseTopic(dev_code_, action);
+  const auto project = jsonStringField(payload, "projectId");
+  const auto task = jsonStringField(payload, "taskId");
+  const auto& request = command_request_id;
+  if (request.size() > 128) {
+    publishEnvelope(reply_topic, resultPayload(false, "requestId is too long"));
+    return;
+  }
+  const bool correlated = !request.empty();
+  if (correlated) {
+    std::string saved_reply;
+    switch (task_command_journal_->claim(dev_code_, request, action, project, task, saved_reply)) {
+      case TaskCommandJournal::Decision::Execute:
+        break;
+      case TaskCommandJournal::Decision::Replay:
+        publishEnvelope(reply_topic, saved_reply);
+        return;
+      case TaskCommandJournal::Decision::Conflict:
+        publishEnvelope(reply_topic, resultPayload(false, "requestId already belongs to another task command"));
+        return;
+      case TaskCommandJournal::Decision::Pending:
+        publishEnvelope(reply_topic, resultPayload(false, "无法确认上次任务指令是否执行，请刷新车辆状态后再操作"));
+        return;
+      case TaskCommandJournal::Decision::Unavailable:
+        ROS_ERROR_THROTTLE(5.0, "Cannot persist task command before dispatch");
+        publishEnvelope(reply_topic, resultPayload(false, "任务指令记录不可用，指令未执行"));
+        return;
+    }
+  }
+
+  bool success = false;
+  std::string message;
+  if (!scheduler_.activeTaskMatches(project, task)) {
+    message = "projectId/taskId does not match active task";
+  } else if (action == "task/start") {
+    success = scheduler_.startTask();
+    const auto status = scheduler_.taskRuntimeStatus();
+    message = success ? "started" : (status.reason.empty() ? "task cannot start" : status.reason);
+  } else {
+    success = scheduler_.continueTask(message);
+    if (!success && message.empty()) message = "task cannot continue in the current phase";
+  }
+  const auto reply = resultPayload(success, message);
+  if (correlated && !task_command_journal_->complete(dev_code_, request, reply)) {
+    ROS_ERROR("Could not persist task command result; request remains indeterminate");
+    publishEnvelope(reply_topic, resultPayload(false, "任务执行结果无法确认，请刷新车辆状态后再操作"));
+    return;
+  }
+  publishEnvelope(reply_topic, reply);
+}
+
 void MqttBridge::handleCommand(const std::string& topic, const std::string& payload) {
   command_request_id = jsonStringField(payload, "requestId");
   const bool elevator_panel = topic + "/reply" == commandResponseTopic(dev_code_, "elevator/control");
@@ -2060,8 +2117,7 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
        topic.find("/radar/mode/") != std::string::npos ||
        topic.find("/map/save") != std::string::npos ||
        topic.find("/map/importToRadar") != std::string::npos ||
-       (elevator_panel && elevator_action != "status") ||
-       topic.find("/task/start") != std::string::npos || topic.find("/task/continue") != std::string::npos)) {
+       (elevator_panel && elevator_action != "status"))) {
     std::string replay;
     bool duplicate = false;
     {
@@ -2816,18 +2872,8 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
     return;
   }
 
-  if (topic.find("/task/start") != std::string::npos) {
-    const std::string project_id = jsonStringField(payload, "projectId");
-    const std::string task_id = jsonStringField(payload, "taskId");
-    const bool matches = scheduler_.activeTaskMatches(project_id, task_id);
-    const bool started = matches && scheduler_.startTask();
-    const TaskRuntimeStatus status = scheduler_.taskRuntimeStatus();
-    const std::string message = !matches
-        ? "projectId/taskId does not match active task"
-        : (started ? "started"
-                   : (status.reason.empty() ? "task cannot start" : status.reason));
-    publishEnvelope(commandResponseTopic(dev_code_, "task/start"),
-                    resultPayload(started, message));
+  if (topic + "/reply" == commandResponseTopic(dev_code_, "task/start")) {
+    handleTaskDispatch("task/start", payload);
     return;
   }
 
@@ -2843,14 +2889,8 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
     return;
   }
 
-  if (topic.find("/task/continue") != std::string::npos) {
-    const std::string project_id = jsonStringField(payload, "projectId");
-    const std::string task_id = jsonStringField(payload, "taskId");
-    std::string message;
-    const bool continued = scheduler_.activeTaskMatches(project_id, task_id) && scheduler_.continueTask(message);
-    if (!continued && message.empty()) message = "projectId/taskId does not match active task";
-    publishEnvelope(commandResponseTopic(dev_code_, "task/continue"),
-                    resultPayload(continued, message));
+  if (topic + "/reply" == commandResponseTopic(dev_code_, "task/continue")) {
+    handleTaskDispatch("task/continue", payload);
     return;
   }
 

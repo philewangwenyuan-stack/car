@@ -72,6 +72,22 @@ rosservice call /sim/elevator/control "{command: 1, floor: 2}"
 
 轿厢和八扇门板采用 Gazebo 滑动关节。车辆靠轮胎与轿厢地板接触随梯升降。移动时 `current_floor=0`，停稳并进入平层公差后才报告到层。联锁检查当前 `transcar` 的包围盒及速度，车辆占用轿厢时调度保留电梯预约。Gazebo 暂停导致反馈过期时禁止控制，运行中的轿厢恢复物理后停车并锁存故障。
 
+## MID-360 门框引导
+
+自动跨层运输可在开门后使用 Super-LIO 的实时 `/scan`（由 MID-360 点云投影生成），从每层已标定的门洞附近检测左右固定门框。连续 3 帧一致后，调度检查后轴位姿和整车通过门槛的预计两侧净空，再用实测门洞中心线修正轿厢目标。进梯仍由现有单向 MPC 对接执行，限速 0.10 m/s。通过门槛期间监控门框一致性、车辆净空和扫描新鲜度。停车后须确认整车已越过门槛，才能进入关门及升降流程。门区保护与真实电梯联锁按现场安全链路验收。
+
+功能默认关闭，先用现场录包和离线检测验证。实车启动用 `override_config`，仿真用 `scheduler_config` 加载站点配置。下列数值仅为格式示例。每个参与自动进梯的泊车点都需要一条对应标定，`yaw` 指向轿厢内部，单位 rad，坐标和净宽单位 m。轿厢内目标采用该楼层的 `map` 坐标系。
+
+```yaml
+elevator_door_gate: true
+elevator_door_scan_topic: /scan
+elevator_door_min_clearance_m: 0.10
+elevator_doors:
+  - {project_id: example, map_id: floor_1, parking_point_id: f1_park, x: 12.0, y: -3.0, yaw: 1.57, width: 1.50}
+```
+
+录制 `/livox/lidar`、`/scan`、`/tf` 和 `/tf_static`，覆盖开门、门外偏角、反光、行人或货物遮挡及整车越过门槛前的雷达近场。将门框检出率、与卷尺净宽的最大测量差及停车时剩余净空作为现场启用依据。缺边、遮挡、净空不足或丢帧时进梯失败。现有仿真传感器的视场与实车不同，现场点云覆盖需分开验证。
+
 ## 复测
 
 ```bash
