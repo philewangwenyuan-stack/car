@@ -86,7 +86,7 @@ interface MonitorMessageGateway {
     suspend fun startTask(deviceId: String, taskId: String): Result<Unit>
 
     /** 发布指定任务的继续命令。 */
-    suspend fun continueTask(deviceId: String, taskId: String): Result<Unit>
+    suspend fun continueTask(deviceId: String, taskId: String, taskContinueToken: String): Result<Unit>
 
     /** 发布指定任务的暂停命令。 */
     suspend fun pauseTask(deviceId: String, taskId: String): Result<Unit>

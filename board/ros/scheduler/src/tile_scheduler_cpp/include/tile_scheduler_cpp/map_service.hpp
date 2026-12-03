@@ -32,6 +32,7 @@ public:
                const double* alignment_yaw);
   bool loadMap(const std::string& project_id, const std::string& map_id);
   bool deleteMap(const std::string& project_id, const std::string& map_id);
+  bool unregisterMap(const std::string& project_id, const std::string& map_id);
   bool setMapStcmPath(const std::string& project_id, const std::string& map_id, const std::string& stcm_path);
   bool setMapAlignmentYaw(const std::string& project_id, const std::string& map_id, double yaw_deg);
   std::string mapStcmPath(const std::string& project_id, const std::string& map_id) const;

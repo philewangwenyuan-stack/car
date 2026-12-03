@@ -23,6 +23,14 @@ Windows 使用 `gradlew.bat :app:assembleProdDebug`。APK 位于 `app/build/outp
 
 模块结构检查使用 `python3 -m unittest discover -s tests -q`。在 Bash 中可运行测试、构建并保存导出所需的日志。
 
+建图预览的大图基准使用本地合成的 4096×3072 地图，不连接车辆或 MQTT。连接独立的 Android 模拟器或测试平板后运行以下命令。日志分别记录全量解码、冷缓存采样和缓存命中三种情况的 Canvas 首绘时间、位图分配量，以及采样得到的 Java 和 Native 堆峰值增量。
+
+```bash
+bash scripts/android_build.sh :feature:map:connectedProdDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.sinelynx.bricktransporter.feature.map.create.MapBitmapPreviewBenchmarkTest
+adb logcat -d -s MapBitmapPreview
+```
+
 ```bash
 set -o pipefail
 mkdir -p logs

@@ -48,7 +48,8 @@ public:
   bool pauseTask(const std::string& reason = "task_paused");
   bool configureTransportTask(const TaskConfig& task, std::string& error);
   bool preflightTransportTask(TaskConfig task, std::string& error) const;
-  bool continueTask(std::string& error);
+  bool continueTask(const std::string& project, const std::string& task,
+                    const std::string& token, std::string& error);
   bool stopTask(const std::string& reason);
   bool setOperationState(OperationState state);
   bool setControlMode(int mode, const std::string& reason = "mqtt_control_mode");
@@ -170,6 +171,7 @@ public:
                             std::size_t& record_count,
                             std::string& error) const;
   uint32_t mapVersion() const;
+  bool mapHistoryDiskLow() const { return map_history_disk_low_.load(); }
   std::string activeMapId() const;
   std::string currentFloorName() const;
   std::string localizedFloorId(const RobotStatus& status) const;
@@ -374,6 +376,7 @@ private:
   ros::Publisher in_elevator_goal_pub_;
   ros::ServiceClient out_elevator_trigger_client_;
   ros::Timer tick_timer_;
+  ros::WallTimer map_history_timer_;
   PlannedPath latest_path_;
   bool navigation_retry_used_{false};
   double tick_hz_{5.0};
@@ -403,6 +406,10 @@ private:
   int saved_map_preview_max_edge_{640};
   double localization_wait_timeout_sec_{120.0};
   std::string persist_state_dir_{"temp/tile_scheduler_state"};
+  std::atomic<bool> map_history_disk_low_{false};
+  int map_history_warn_free_mib_{2048};
+  int map_history_warn_free_percent_{10};
+  void checkMapHistoryStorage();
   mutable std::mutex navigation_control_mutex_;
   mutable std::mutex navigation_map_mutex_;
   ros::Time last_navigation_map_publish_time_;

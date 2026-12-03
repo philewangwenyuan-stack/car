@@ -1644,12 +1644,14 @@ void MqttBridge::publishStatus(const ros::TimerEvent&) {
           << "\"rightFrontObstacleTriggered\":" << (status.chassis.right_front_obstacle_triggered ? "true" : "false") << ","
           << "\"rightRearObstacleTriggered\":" << (status.chassis.right_rear_obstacle_triggered ? "true" : "false") << ","
           << "\"mapVersion\":" << scheduler_.mapVersion() << ","
+          << "\"mapHistoryDiskLow\":" << (scheduler_.mapHistoryDiskLow() ? "true" : "false") << ","
           << "\"projectId\":\"" << escapeJson(status.work_project_id) << "\","
           << "\"mapId\":\"" << escapeJson(status.work_map_id) << "\","
           << "\"taskId\":\"" << escapeJson(task_status.task_id) << "\","
           << "\"taskProjectId\":\"" << escapeJson(task_status.project_id) << "\","
           << "\"taskMapId\":\"" << escapeJson(task_status.map_id) << "\","
           << "\"taskState\":\"" << taskStateName(task_status) << "\","
+          << "\"taskContinueToken\":\"" << escapeJson(task_status.continue_token) << "\","
           << "\"elevatorWorkflowState\":\""
           << escapeJson(status.elevator_workflow_state) << "\","
           << "\"elevatorWorkflowMessage\":\""
@@ -2059,15 +2061,17 @@ void MqttBridge::handleTaskDispatch(const std::string& action, const std::string
   const auto reply_topic = commandResponseTopic(dev_code_, action);
   const auto project = jsonStringField(payload, "projectId");
   const auto task = jsonStringField(payload, "taskId");
+  const auto continue_token = action == "task/continue" ? jsonStringField(payload, "taskContinueToken") : "";
+  const auto journal_action = continue_token.empty() ? action : action + ":" + continue_token;
   const auto& request = command_request_id;
-  if (request.size() > 128) {
-    publishEnvelope(reply_topic, resultPayload(false, "requestId is too long"));
+  if (request.size() > 128 || continue_token.size() > 128) {
+    publishEnvelope(reply_topic, resultPayload(false, "requestId or taskContinueToken is too long"));
     return;
   }
   const bool correlated = !request.empty();
   if (correlated) {
     std::string saved_reply;
-    switch (task_command_journal_->claim(dev_code_, request, action, project, task, saved_reply)) {
+    switch (task_command_journal_->claim(dev_code_, request, journal_action, project, task, saved_reply)) {
       case TaskCommandJournal::Decision::Execute:
         break;
       case TaskCommandJournal::Decision::Replay:
@@ -2095,7 +2099,7 @@ void MqttBridge::handleTaskDispatch(const std::string& action, const std::string
     const auto status = scheduler_.taskRuntimeStatus();
     message = success ? "started" : (status.reason.empty() ? "task cannot start" : status.reason);
   } else {
-    success = scheduler_.continueTask(message);
+    success = scheduler_.continueTask(project, task, continue_token, message);
     if (!success && message.empty()) message = "task cannot continue in the current phase";
   }
   const auto reply = resultPayload(success, message);

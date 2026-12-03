@@ -17,6 +17,7 @@
 #include <set>
 #include <sstream>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <tf2/utils.h>
@@ -42,6 +43,31 @@ std::string localizationVersion(const std::string& directory, const std::string&
   return version.str();
 }
 }  // namespace
+
+void SchedulerNode::checkMapHistoryStorage() {
+  const auto history = persist_state_dir_ + "/map_save_history";
+  auto path = history;
+  struct statvfs volume {};
+  while (::statvfs(path.c_str(), &volume) != 0) {
+    if (errno != ENOENT || path == "/" || path == ".") {
+      ROS_WARN_STREAM("Cannot read map history filesystem capacity: " << history);
+      return;
+    }
+    const auto slash = path.find_last_of('/');
+    path = slash == std::string::npos ? "." : (slash == 0 ? "/" : path.substr(0, slash));
+  }
+  const double free_mib = static_cast<double>(volume.f_bavail) * volume.f_frsize / (1024.0 * 1024.0);
+  const double free_percent = volume.f_blocks > 0 ? 100.0 * volume.f_bavail / volume.f_blocks : 0.0;
+  const bool low = (map_history_warn_free_mib_ > 0 && free_mib < map_history_warn_free_mib_) ||
+      (map_history_warn_free_percent_ > 0 && free_percent < map_history_warn_free_percent_);
+  const bool was_low = map_history_disk_low_.exchange(low);
+  if (low) {
+    ROS_WARN_STREAM("Map history filesystem low on space: directory=" << history
+                    << " free_mib=" << free_mib << " free_percent=" << free_percent);
+  } else if (was_low) {
+    ROS_INFO_STREAM("Map history filesystem capacity recovered: directory=" << history);
+  }
+}
 
 bool SchedulerNode::saveMap(const std::string& project_id,
                             const std::string& map_id,

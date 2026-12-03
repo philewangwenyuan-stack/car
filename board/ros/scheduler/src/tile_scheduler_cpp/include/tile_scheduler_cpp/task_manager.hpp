@@ -46,9 +46,13 @@ public:
   SchedulerState state() const;
   std::size_t currentGoalIndex() const;
   TaskRuntimeStatus runtimeStatus() const;
+  bool claimContinue(const std::string& project, const std::string& task, const std::string& token);
 
 private:
+  std::string continueTokenLocked() const;
   mutable std::mutex mutex_;
+  const std::string continue_epoch_;
+  uint64_t pause_revision_{0};
   TaskConfig task_;
   PlannedPath active_path_;
   SchedulerState state_{SchedulerState::Idle};

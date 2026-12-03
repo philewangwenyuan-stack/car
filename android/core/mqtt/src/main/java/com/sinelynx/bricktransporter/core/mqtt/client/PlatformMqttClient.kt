@@ -324,8 +324,14 @@ class PlatformMqttClient @Inject constructor(
         requestForProject(deviceTopic(deviceId, MqttTopics::taskStart)) { TaskStartData(taskId, it) }.map { Unit }
 
     /** 继续在装货、卸货或电梯换层节点等待的任务。 */
-    suspend fun continueTask(deviceId: String, taskId: String): Result<Unit> =
-        requestForProject(deviceTopic(deviceId, MqttTopics::taskContinue)) { TaskContinueData(taskId, it) }.map { Unit }
+    suspend fun continueTask(deviceId: String, taskId: String, taskContinueToken: String): Result<Unit> {
+        if (taskContinueToken.isBlank()) {
+            return Result.failure(IllegalStateException("请刷新车辆状态，确认当前等待阶段后再继续"))
+        }
+        return requestForProject(deviceTopic(deviceId, MqttTopics::taskContinue)) {
+            TaskContinueData(taskId, it, taskContinueToken)
+        }.map { Unit }
+    }
 
     /** 暂停运行中的任务。 */
     suspend fun pauseTask(deviceId: String, taskId: String, reason: String = "platform_pause"): Result<Unit> =

@@ -481,7 +481,12 @@ bool SchedulerNode::resumePausedTransportTarget(std::string& error) {
   return true;
 }
 
-bool SchedulerNode::continueTask(std::string& error) {
+bool SchedulerNode::continueTask(const std::string& project, const std::string& task,
+                                 const std::string& token, std::string& error) {
+  if (!task_manager_.claimContinue(project, task, token)) {
+    error = "任务等待阶段已变化，请刷新车辆状态后再继续";
+    return false;
+  }
   const OperationState paused_operation = task_manager_.runtimeStatus().operation_state;
   if (task_manager_.state() == SchedulerState::Paused &&
       (paused_operation == OperationState::Transporting ||

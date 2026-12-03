@@ -13,7 +13,7 @@ class MapSaveDirectory {
   MapSaveDirectory(const MapSaveDirectory&) = delete;
   MapSaveDirectory& operator=(const MapSaveDirectory&) = delete;
 
-  bool prepare(const std::string& map_name);
+  bool prepare(const std::string& map_name, bool preserve_auxiliary = true);
   bool publish();
   bool rollback();
   const std::string& stagedPath() const { return staged_; }
@@ -28,5 +28,10 @@ class MapSaveDirectory {
   bool replacing_{false};
   bool published_{false};
 };
+
+bool validateDownloadedMap(const std::string& directory, const std::string& map_name,
+                           std::string& error);
+bool buildMapBundleManifest(const std::string& directory, const std::string& map_name,
+                            std::string& manifest, std::string& error);
 
 }  // namespace tile_scheduler_cpp

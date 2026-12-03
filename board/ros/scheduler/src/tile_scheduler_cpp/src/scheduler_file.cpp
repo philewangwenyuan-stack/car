@@ -1,4 +1,5 @@
 #include "tile_scheduler_cpp/scheduler_node.hpp"
+#include "tile_scheduler_cpp/map_save_directory.hpp"
 #include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
 
 #include <boost/property_tree/json_parser.hpp>
@@ -158,13 +159,63 @@ FileManagementResult SchedulerNode::downloadProject(const std::string& project_i
   if (project_id.empty()) return localProjectResult(false, "projectId is required");
   ProjectIndexSnapshot previous;
   project_index_.snapshot(project_id, previous);
-  const std::string directory = persist_state_dir_ + "/projects/" + safeProjectPathSegment(project_id);
-  FileManagementResult result = file_management_.downloadProjectDirectory(project_id, directory);
+  const auto folder = safeProjectPathSegment(project_id);
+  if (folder == "." || folder == "..") return localProjectResult(false, "invalid projectId");
+  const std::string directory = persist_state_dir_ + "/projects/" + folder;
+  MapSaveDirectory snapshot(persist_state_dir_, directory);
+  if (!snapshot.prepare("", false)) return localProjectResult(false, "project staging failed: " + snapshot.error());
+  FileManagementResult result = file_management_.downloadProjectDirectory(project_id, snapshot.stagedPath());
   if (!result.success) return result;
+
+  try {
+    boost::property_tree::ptree index;
+    boost::property_tree::read_json(snapshot.stagedPath() + "/project_index.json", index);
+    const auto& maps = index.get_child("maps");
+    if (maps.empty()) return localProjectResult(false, "downloaded project index contains no maps");
+    std::set<std::string> map_folders;
+    for (const auto& item : maps) {
+      const auto id = item.second.get<std::string>("mapId");
+      const auto map_folder = safeProjectPathSegment(id);
+      if (id.empty() || map_folder == "." || map_folder == ".." || !map_folders.insert(map_folder).second) {
+        return localProjectResult(false, "invalid or duplicate mapId in downloaded project index");
+      }
+      std::string issue;
+      if (!validateDownloadedMap(snapshot.stagedPath() + "/map_states/" + map_folder, map_folder, issue)) {
+        return localProjectResult(false, "invalid downloaded map " + id + ": " + issue);
+      }
+    }
+  } catch (const std::exception&) {
+    return localProjectResult(false, "downloaded project index is invalid");
+  }
+
+  std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
+  const auto localization = lio_bridge_.latestStatus();
+  if (!radar_lock || !manualRadarChangeAllowed() || !localization.mapping_session_id.empty() ||
+      (localization.localization_project_id == project_id && localization.radar_system_status != "Idle")) {
+    return localProjectResult(false, "stop active navigation/mapping and unload this project's localization before replacing it");
+  }
+  if (!snapshot.publish()) return localProjectResult(false, "project activation failed: " + snapshot.error());
   std::string error;
   if (!restoreDownloadedProject(project_id, previous, error)) {
+    ProjectIndexSnapshot attempted;
+    project_index_.snapshot(project_id, attempted);
+    std::string rollback_error;
+    bool restored = snapshot.rollback();
+    if (restored && !previous.maps.empty()) {
+      restored = restoreDownloadedProject(project_id, attempted, rollback_error);
+    } else if (restored) {
+      for (const auto& entry : attempted.maps) {
+        restored = map_service_.unregisterMap(project_id, entry.map_id) && restored;
+      }
+      project_index_.reload(project_id);
+    }
+    if (!restored) {
+      ROS_ERROR_STREAM("Could not fully restore project registry after download: " << rollback_error);
+    }
     result.success = false;
     result.message = "project files downloaded but restore failed: " + error;
+  } else if (map_service_.activeProjectId() == project_id) {
+    invalidateNavigationMap();
   }
   return result;
 }
@@ -197,16 +248,7 @@ FileManagementResult SchedulerNode::downloadSelectedMaps(
     selected_paths.push_back(relative_map_directory);
     if (map_service_.hasMap(project_id, map_id)) {
       existing_map_ids.insert(map_id);
-      preserved_paths.push_back(relative_map_directory + "/" +
-                                safeProjectPathSegment(map_id) + ".stcm");
-      preserved_paths.push_back(relative_map_directory + "/raw_grid");
-      preserved_paths.push_back(relative_map_directory + "/loc_" +
-                                safeProjectPathSegment(map_id) + ".pcd");
-      preserved_paths.push_back(relative_map_directory + "/plan_" +
-                                safeProjectPathSegment(map_id) + ".pcd");
-      ROS_INFO_STREAM("Selected map core download skipped; local mapId exists: project_id="
-                      << project_id << " map_id=" << map_id
-                      << " preserved=pcd,stcm,raw_grid");
+      preserved_paths.push_back(relative_map_directory);
     }
   }
 
@@ -239,20 +281,7 @@ FileManagementResult SchedulerNode::downloadSelectedMaps(
   }
 
   for (const auto& map_id : metadata_map_ids) {
-    if (selected_map_ids.count(map_id) == 0U && include_project_index) {
-      const auto map = std::find_if(snapshot.maps.begin(), snapshot.maps.end(),
-                                    [&](const ProjectMapIndexEntry& candidate) {
-        return candidate.map_id == map_id;
-      });
-      if (map == snapshot.maps.end()) continue;
-      const std::string stcm_path = map_service_.stcmPathForMap(project_id, map_id);
-      if (!map_service_.registerMap(project_id, map_id, map->map_name,
-                                    map->floor_id, map->floor_name, stcm_path)) {
-        return localProjectResult(false,
-                                  "failed to register local indexed map: " + map_id);
-      }
-      continue;
-    }
+    if (existing_map_ids.count(map_id) != 0U || selected_map_ids.count(map_id) == 0U) continue;
     std::string map_name = map_id;
     std::string floor_id;
     std::string floor_name;
@@ -268,9 +297,6 @@ FileManagementResult SchedulerNode::downloadSelectedMaps(
       map_name = map->map_name;
       floor_id = map->floor_id;
       floor_name = map->floor_name;
-    }
-    if (existing_map_ids.count(map_id) != 0U && !include_project_index) {
-      continue;
     }
     const std::string stcm_path = map_service_.stcmPathForMap(project_id, map_id);
     if (!map_service_.registerMap(project_id, map_id, map_name, floor_id,
@@ -429,17 +455,7 @@ FileManagementResult SchedulerNode::downloadTaskData(const std::string& project_
     selected_paths.push_back(relative_map_directory);
     if (map_service_.hasMap(project_id, map_id)) {
       reused_map_ids.insert(map_id);
-      preserved_paths.push_back(relative_map_directory + "/" +
-                                safeProjectPathSegment(map_id) + ".stcm");
-      preserved_paths.push_back(relative_map_directory + "/raw_grid");
-      preserved_paths.push_back(relative_map_directory + "/loc_" +
-                                safeProjectPathSegment(map_id) + ".pcd");
-      preserved_paths.push_back(relative_map_directory + "/plan_" +
-                                safeProjectPathSegment(map_id) + ".pcd");
-      ROS_INFO_STREAM("Task map core download skipped; local mapId exists: project_id="
-                      << project_id << " task_id=" << task_id
-                      << " map_id=" << map_id
-                      << " preserved=pcd,stcm,raw_grid");
+      preserved_paths.push_back(relative_map_directory);
     } else {
       downloaded_map_ids.insert(map_id);
       ROS_INFO_STREAM("Task map scheduled for download: project_id=" << project_id
@@ -467,7 +483,7 @@ FileManagementResult SchedulerNode::downloadTaskData(const std::string& project_
     road_networks_.remove(project_id, network.map_id);
   }
   for (const auto& map : snapshot.maps) {
-    if (required_map_ids.count(map.map_id) == 0U) continue;
+    if (required_map_ids.count(map.map_id) == 0U || reused_map_ids.count(map.map_id) != 0U) continue;
     const std::string stcm_path = map_service_.stcmPathForMap(project_id, map.map_id);
     if (!map_service_.registerMap(project_id, map.map_id, map.map_name, map.floor_id,
                                   map.floor_name, stcm_path)) {
@@ -538,7 +554,10 @@ bool SchedulerNode::restoreDownloadedProject(const std::string& project_id,
   for (const auto& point : snapshot.points) point_ids.insert(point.id);
   for (const auto& network : snapshot.road_networks) road_map_ids.insert(network.map_id);
   for (const auto& map : previous.maps) {
-    if (map_ids.count(map.map_id) == 0U) map_service_.deleteMap(project_id, map.map_id);
+    if (map_ids.count(map.map_id) == 0U && !map_service_.unregisterMap(project_id, map.map_id)) {
+      error = "failed to unregister replaced map " + map.map_id;
+      return false;
+    }
   }
   for (const auto& region : previous.regions) {
     if (region_ids.count(region.id) == 0U) map_service_.deleteRegion(project_id, region.id);

@@ -21,6 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +33,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -41,6 +45,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sinelynx.bricktransporter.feature.common.component.ConfirmOverlayDialog
+import com.sinelynx.bricktransporter.feature.map.create.mapBitmapSampleSize
+import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import com.sinelynx.bricktransporter.feature.map.create.component.CreateMapWizardBottomBar
 import com.sinelynx.bricktransporter.feature.map.create.component.CreateMapWizardTopBar
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapClearRegion
@@ -222,24 +228,27 @@ private fun CreateMapFinalPreview(
     draft: CreateMapDraft,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = rememberMapBitmap(draft.raster.bytes)
+    val raster = draft.raster
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val sampleSize = mapBitmapSampleSize(raster.width, raster.height, canvasSize.width, canvasSize.height)
+    val bitmap = rememberMapBitmap(raster.bytes, sampleSize)
     Box(modifier.shadow(2.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color(0xFFB6C0CC))) {
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }) {
             val image = bitmap ?: return@Canvas
-            val fit = finalFit(size, image.width, image.height)
+            val fit = finalFit(size, raster.width, raster.height)
             drawImage(
                 image,
                 dstOffset = IntOffset(fit.offset.x.roundToInt(), fit.offset.y.roundToInt()),
-                dstSize = IntSize((image.width * fit.scale).roundToInt(), (image.height * fit.scale).roundToInt()),
+                dstSize = IntSize((raster.width * fit.scale).roundToInt(), (raster.height * fit.scale).roundToInt()),
             )
-            draft.mapClearRegions.forEach { drawFinalClearRegion(it, draft.raster, image.width, image.height, fit) }
-            draft.roadPolygon.toFinalPath(draft.raster, image.width, image.height, fit)?.let { path ->
+            draft.mapClearRegions.forEach { drawFinalClearRegion(it, raster, raster.width, raster.height, fit) }
+            draft.roadPolygon.toFinalPath(raster, raster.width, raster.height, fit)?.let { path ->
                 drawPath(path, Color(0x5533C461))
                 drawPath(path, Color(0xFF33C461), style = Stroke(1.5f))
             }
-            draft.controlRegions.forEach { drawFinalRegion(it, draft.raster, image.width, image.height, fit) }
+            draft.controlRegions.forEach { drawFinalRegion(it, raster, raster.width, raster.height, fit) }
             draft.recordedPoints.forEach { point ->
-                val center = finalWorldToScreen(MapWorldPoint(point.pose.x, point.pose.y), draft.raster, image.width, image.height, fit)
+                val center = finalWorldToScreen(MapWorldPoint(point.pose.x, point.pose.y), raster, raster.width, raster.height, fit)
                 drawCircle(point.type.finalMarkerColor(), 6f, center)
                 drawCircle(Color(0xFF202937), 6f, center, style = Stroke(1.2f))
             }

@@ -33,6 +33,11 @@ real_calibration = read_yaml(SCHEDULER / 'config/rk3588_lio.yaml')['lio']['extri
 real_launch = ET.parse(SCHEDULER / 'launch/real_robot.launch')
 assert float(real_launch.find("./arg[@name='controller_frequency']").get('default')) == 20.0
 assert real_launch.find("./arg[@name='mpc_solver']").get('default') == 'acados'
+for name in ('local.launch', 'runtime.launch'):
+    sim_launch = ET.parse(SIMULATION / 'launch' / name)
+    assert sim_launch.find("./arg[@name='mpc_solver']").get('default') == 'acados'
+    assert any(arg.get('value') == '$(arg mpc_solver)'
+               for arg in sim_launch.findall(".//include/arg[@name='mpc_solver']"))
 assert real_launch.find("./arg[@name='carlike_maneuvers']").get('default') == 'true'
 assert float(real_launch.find("./arg[@name='wheel_radius']").get('default')) == v['wheel_radius']
 real_planner = real_launch.find("./group/include[@unless]/arg[@name='wheel_feedback_topic']")

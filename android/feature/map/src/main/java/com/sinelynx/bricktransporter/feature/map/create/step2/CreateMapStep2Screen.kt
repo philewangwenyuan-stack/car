@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
+import com.sinelynx.bricktransporter.feature.map.create.mapBitmapSampleSize
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -363,15 +364,16 @@ private fun CreateMapEditingCanvas(
     onRemoveArea: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = rememberMapBitmap(raster.bytes)
-    
-    // 物理画布的实时像素宽高尺寸
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val sampleSize = mapBitmapSampleSize(raster.width, raster.height, canvasSize.width, canvasSize.height, zoom)
+    val bitmap = rememberMapBitmap(raster.bytes, sampleSize)
+    val imageReady = bitmap != null
+    val confirmedEraseAreas = remember(mapEraseAreas) { mapEraseAreas.filter(CreateMapEraseArea::confirmed) }
     
     // 动态根据所选的交互工具，切换绑定在 Canvas 面板上的指针输入手势处理器
     val interactionModifier = when (selectedTool) {
-        CreateMapStep2Tool.PAN -> Modifier.pointerInput(bitmap, selectedTool, canvasSize) {
-                val image = bitmap ?: return@pointerInput
+        CreateMapStep2Tool.PAN -> Modifier.pointerInput(raster, imageReady, selectedTool, canvasSize) {
+                if (!imageReady) return@pointerInput
                 var gestureZoom = zoom
                 var gesturePan = pan
                 // 双指手势捕捉
@@ -387,19 +389,19 @@ private fun CreateMapEditingCanvas(
                         pan = proposedPan,
                         zoom = newZoom,
                         viewportSize = canvasSize,
-                        bitmapWidth = image.width,
-                        bitmapHeight = image.height
+                        bitmapWidth = raster.width,
+                        bitmapHeight = raster.height
                     )
                     gestureZoom = newZoom
                     gesturePan = clampedPan
                     onTransform(newZoom, clampedPan)
                 }
             }
-        CreateMapStep2Tool.MAP_ERASE -> Modifier.pointerInput(bitmap, selectedTool, zoom, pan, canvasSize) {
-            val image = bitmap ?: return@pointerInput
+        CreateMapStep2Tool.MAP_ERASE -> Modifier.pointerInput(raster, imageReady, selectedTool, zoom, pan, canvasSize) {
+            if (!imageReady) return@pointerInput
             // 橡皮擦模式下单击，获取手势点击坐标，转换成地图绝对像素位置创建新的区域
             detectTapGestures { position ->
-                screenToMapPixel(position, raster, image.width, image.height, canvasSize, zoom, pan)
+                screenToMapPixel(position, raster, raster.width, raster.height, canvasSize, zoom, pan)
                     ?.let(onCreateArea)
             }
         }
@@ -415,21 +417,22 @@ private fun CreateMapEditingCanvas(
         Canvas(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }.graphicsLayer()) {
             val image = bitmap ?: return@Canvas
             // 计算将地图居中适配并附加用户手势缩放和平移之后的最终映射矩阵
-            val fit = fitTransform(size, image.width, image.height, zoom, pan)
+            val fit = fitTransform(size, raster.width, raster.height, zoom, pan)
             
-            // 开启图形合成硬件离屏缓存层
-            drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint())
+            if (confirmedEraseAreas.isNotEmpty()) {
+                drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint())
+            }
             
             // 1. 渲染扫描原始地图图片
             drawImage(
                 image = image,
                 dstOffset = IntOffset(fit.offset.x.roundToInt(), fit.offset.y.roundToInt()),
-                dstSize = IntSize((image.width * fit.scale).roundToInt(), (image.height * fit.scale).roundToInt())
+                dstSize = IntSize((raster.width * fit.scale).roundToInt(), (raster.height * fit.scale).roundToInt())
             )
             
             // 2. 使用 BlendMode.Clear 实时擦除已 confirmed 的擦除框覆盖的像素
-            mapEraseAreas.filter(CreateMapEraseArea::confirmed).forEach { area ->
-                val rect = mapAreaToScreenRect(area, raster, image.width, image.height, fit)
+            confirmedEraseAreas.forEach { area ->
+                val rect = mapAreaToScreenRect(area, raster, raster.width, raster.height, fit)
                 drawRect(
                     color = Color.Transparent,
                     topLeft = rect.topLeft,
@@ -438,13 +441,12 @@ private fun CreateMapEditingCanvas(
                 )
             }
             
-            // 结束离屏缓冲并还原合成
-            drawContext.canvas.restore()
+            if (confirmedEraseAreas.isNotEmpty()) drawContext.canvas.restore()
 
             // 3. 如果当前处于擦除编辑模式，绘制处于活动编辑状态（未 confirmed）的虚线选择框
             val activeArea = mapEraseAreas.lastOrNull { it.id == activeAreaId }
             if (selectedTool == CreateMapStep2Tool.MAP_ERASE && activeArea != null) {
-                val rect = mapAreaToScreenRect(activeArea, raster, image.width, image.height, fit)
+                val rect = mapAreaToScreenRect(activeArea, raster, raster.width, raster.height, fit)
                 // 绘制一层绿色半透明填充层
                 drawRect(Color(0x5539B54A), rect.topLeft, rect.size)
                 // 绘制虚线框边界
@@ -466,16 +468,16 @@ private fun CreateMapEditingCanvas(
             robotPose?.let { pose ->
                 val fit = fitTransform(
                     Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
-                    bitmap.width,
-                    bitmap.height,
+                    raster.width,
+                    raster.height,
                     zoom,
                     pan
                 )
                 val center = worldToScreen(
                     MapWorldPoint(pose.x, pose.y),
                     raster,
-                    bitmap.width,
-                    bitmap.height,
+                    raster.width,
+                    raster.height,
                     fit
                 )
                 if (center != null) {
@@ -500,13 +502,13 @@ private fun CreateMapEditingCanvas(
         ) {
             val fit = fitTransform(
                 Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
-                image.width,
-                image.height,
+                raster.width,
+                raster.height,
                 zoom,
                 pan
             )
             // 计算当前活动选框在当前屏幕投影下的 Rect 尺寸
-            val rect = mapAreaToScreenRect(activeArea, raster, image.width, image.height, fit)
+            val rect = mapAreaToScreenRect(activeArea, raster, raster.width, raster.height, fit)
             val density = LocalDensity.current
             
             // 放置一个不可见的热区盒子覆盖整个选区范围，绑定 Drag 手势从而支持拖拽整个矩形框移动位置
@@ -523,8 +525,8 @@ private fun CreateMapEditingCanvas(
                             // 将拖动的手势像素位移反向换算为地图的栅格绝对像素位移，更新 activeArea 坐标
                             onMoveActiveAreaBy(
                                 Offset(
-                                    dragAmount.x / fit.scale * raster.width / image.width.toFloat(),
-                                    dragAmount.y / fit.scale * raster.height / image.height.toFloat()
+                                    dragAmount.x / fit.scale,
+                                    dragAmount.y / fit.scale
                                 )
                             )
                         }
@@ -569,8 +571,8 @@ private fun CreateMapEditingCanvas(
                             screenToMapPixel(
                                 screenPosition,
                                 raster,
-                                image.width,
-                                image.height,
+                                raster.width,
+                                raster.height,
                                 canvasSize,
                                 zoom,
                                 pan

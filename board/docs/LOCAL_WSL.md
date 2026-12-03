@@ -36,7 +36,7 @@ bash scripts/local_sim.sh
 
 ### MPC 离线跟踪回归
 
-先安装 `ros-noetic-mpc-local-planner` 依赖并用 `bash scripts/build.sh` 构建项目。如需重复同一组回归，
+仿真导航和跟踪回归默认使用 acados。首次在本机运行时，先用 `bash scripts/build_acados.sh` 构建本机架构的求解器库，再用 `bash scripts/build.sh` 构建项目。用 `--mpc-solver ipopt` 可运行对照。如需重复同一组回归，
 为每次测试指定不同的名称。脚本自启独立 ROS master、Gazebo 和模拟 PLC，通过本地 ROS 模拟 APP 请求。
 
 ```bash

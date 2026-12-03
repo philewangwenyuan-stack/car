@@ -22,6 +22,7 @@ sudo bash scripts/install_ros_gazebo.sh
 sudo apt-get install -y libsdl1.2-dev libsdl-image1.2-dev
 
 bash scripts/build.sh
+bash scripts/build_acados.sh
 bash scripts/local_sim.sh --offline
 ```
 
@@ -31,16 +32,16 @@ bash scripts/local_sim.sh --offline
 
 ### acados 车式 MPC
 
-使用 `mpc_solver:=acados` 选择 SQP-RTI 和部分凝聚 HPIPM。车辆模型以后轴为参考点，执行周期为 50 ms，共 20 个预测区间。全局 `PosePlanner` 生成包含行驶方向的路径，`move_base` 在确认车辆停稳后换向。MPC 跟踪当前段，求解结束后沿车体足迹复核轨迹。指定库缺失、求解超时或轨迹复核失败时，规划器拒绝输出本周期控制量。仿真位姿取自 Super-LIO，纵向速度取自 `/sim/joint_states`，舵角指令变化率以上一周期指令为基准。
+实车和仿真默认使用 acados 的 SQP-RTI 和部分凝聚 HPIPM。局部规划可使用 `--mpc-solver ipopt` 做对照。车辆模型以后轴为参考点，执行周期为 50 ms，共 20 个预测区间。全局 `PosePlanner` 生成包含行驶方向的路径，`move_base` 在确认车辆停稳后换向。MPC 跟踪当前段，求解结束后沿车体足迹复核轨迹。指定库缺失、求解超时或轨迹复核失败时，规划器拒绝输出本周期控制量。仿真位姿取自 Super-LIO，纵向速度取自 `/sim/joint_states`，舵角指令变化率以上一周期指令为基准。
 
 ```bash
 sudo apt-get install -y git curl cmake build-essential python3-venv
 bash scripts/build_acados.sh
 bash scripts/build.sh
-bash scripts/local_sim.sh --offline --headless --lidar-backend cpu --mpc-solver acados
+bash scripts/local_sim.sh --offline --headless --lidar-backend cpu
 ```
 
-可用 `python3 scripts/verify_acados.py .tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so logs/mpc-tracking/acados-bicycle` 重跑运动学闭环。ROS/Gazebo 跟踪用 `source scripts/env.sh`，再运行 `python3 scripts/heading_workflow_smoke.py --tracking-run acados-01 --mpc-solver acados`。每次使用新的运行名。配置说明见 [车式 MPC 参数](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/carlike/mpc_local_planner_params.yaml)。
+可用 `python3 scripts/verify_acados.py .tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so logs/mpc-tracking/acados-bicycle` 重跑运动学闭环。ROS/Gazebo 跟踪用 `source scripts/env.sh`，再运行 `python3 scripts/heading_workflow_smoke.py --tracking-run acados-01`。每次使用新的运行名。配置说明见 [车式 MPC 参数](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/carlike/mpc_local_planner_params.yaml)。
 
 ## RK3588 实车
 

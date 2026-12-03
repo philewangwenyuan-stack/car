@@ -21,7 +21,7 @@ parser.add_argument("--tracking-case", choices=("all", "elevator", "transport"),
 parser.add_argument("--tracking-speed", type=float, default=0.25, help="simulation forward speed limit in m/s")
 parser.add_argument("--tracking-unload-goal", nargs=3, type=float, metavar=("X", "Y", "HEADING_DEG"),
                     help="override the synthetic unloading pose in the map frame")
-parser.add_argument("--mpc-solver", choices=("acados", "ipopt"), default="ipopt")
+parser.add_argument("--mpc-solver", choices=("acados", "ipopt"), default="acados")
 options = parser.parse_args()
 if (options.reuse_tracking_map or options.tracking_case != "all") and not options.tracking_run:
     parser.error("tracked case selection and map reuse require --tracking-run")
@@ -390,7 +390,10 @@ try:
         for idx,(pid,typ,x,y,h) in enumerate(goals):
             active_trial = mark_trial('transport_pose_goal_'+pid, x, y, math.radians(h))
             if idx:
-                command('task/continue',dict(projectId=project,taskId='heading_task',requestId='heading-continue'))
+                wait(lambda: statuses and statuses[-1].get('taskContinueToken'), 20)
+                command('task/continue',dict(projectId=project,taskId='heading_task',
+                                            requestId='heading-continue',
+                                            taskContinueToken=statuses[-1]['taskContinueToken']))
             else:
                 command('task/start',dict(projectId=project,taskId='heading_task',requestId='heading-start'))
             deadline=time.monotonic()+180

@@ -145,7 +145,7 @@ data class TaskStartData(val taskId: String, val projectId: String)
 
 /** 人工继续等待装卸货或泊车点换层的任务。 */
 @Serializable
-data class TaskContinueData(val taskId: String, val projectId: String)
+data class TaskContinueData(val taskId: String, val projectId: String, val taskContinueToken: String)
 
 /**
  * 暂停指定任务请求。
@@ -721,9 +721,11 @@ data class DeviceStatusData(
     val rightFrontObstacleTriggered: Boolean = false,
     val rightRearObstacleTriggered: Boolean = false,
     val mapVersion: Int = 0,
+    val mapHistoryDiskLow: Boolean = false,
     val taskId: String = "",
     val mapId: String = "",
     val taskState: String = "idle",
+    val taskContinueToken: String = "",
     val currentPathPointIndex: Int = 0,
     val totalPathPoints: Int = 0,
     val taskProgressPercent: Double = 0.0,

@@ -22,6 +22,7 @@ find_package(catkin REQUIRED COMPONENTS
 )
 find_package(OpenCV REQUIRED)
 find_package(Boost REQUIRED COMPONENTS filesystem system)
+find_package(OpenSSL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 find_package(Threads REQUIRED)
@@ -90,6 +91,7 @@ target_link_libraries(tile_scheduler_node
   ${catkin_LIBRARIES}
   ${OpenCV_LIBRARIES}
   ${Boost_LIBRARIES}
+  OpenSSL::Crypto
   PkgConfig::SQLITE3
   ${CURL_LIBRARIES}
   Threads::Threads
@@ -112,6 +114,8 @@ install(DIRECTORY config launch
 
 option(TRANSCAR_BUILD_SIM_CHECKS "Build local elevator signal validation" OFF)
 if(TRANSCAR_BUILD_SIM_CHECKS)
+  add_executable(map_bundle_check tests/map_bundle_check.cpp src/map_save_directory.cpp)
+  target_link_libraries(map_bundle_check ${Boost_LIBRARIES} ${OpenCV_LIBRARIES} OpenSSL::Crypto)
   add_executable(elevator_door_check tests/elevator_door_check.cpp src/elevator_door.cpp)
   add_executable(transport_preflight_check tests/transport_preflight_check.cpp)
   target_link_libraries(transport_preflight_check ${catkin_LIBRARIES})

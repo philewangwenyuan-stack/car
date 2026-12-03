@@ -61,7 +61,7 @@ class TcpMonitorMessageGateway @Inject constructor(
         tcpManager.sendTaskCommand(SlLink.TaskCommandType.TASK_CMD_START, taskId)
     }
 
-    override suspend fun continueTask(deviceId: String, taskId: String): Result<Unit> = send {
+    override suspend fun continueTask(deviceId: String, taskId: String, taskContinueToken: String): Result<Unit> = send {
         tcpManager.sendTaskCommand(SlLink.TaskCommandType.TASK_CMD_RESUME, taskId)
     }
 

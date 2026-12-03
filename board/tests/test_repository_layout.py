@@ -80,6 +80,9 @@ class RepositoryLayoutTests(unittest.TestCase):
         lio = ROOT / "ros/navigation/src/3dLocAndMap/Super-LIO/src/super_lio"
         relative = re.search(r"map_relative_dir:=(\S+)", output)[1]
         self.assertIn(f"scheduler_config:={configuration}", output)
+        self.assertIn("mpc_solver:=acados", output)
+        comparison = subprocess.check_output(command + ["--mpc-solver", "ipopt"], cwd=ROOT / "ros", text=True)
+        self.assertIn("mpc_solver:=ipopt", comparison)
         self.assertTrue(configuration.is_file())
         self.assertEqual((lio / relative).resolve(), ROOT / "maps/two_floor")
 

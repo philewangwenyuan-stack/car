@@ -164,7 +164,9 @@ try:
     assert all(m=='relocation' for m in modes[before_mode:])
     assert statuses[-1]['radarLocalizationReady']
     record('localization_remains_ready_after_task_start')
-    command('task/continue',dict(projectId=project,taskId='stable_task',requestId='continue-session'))
+    wait(lambda: statuses and statuses[-1].get('taskContinueToken'), 20)
+    command('task/continue',dict(projectId=project,taskId='stable_task',requestId='continue-session',
+                                 taskContinueToken=statuses[-1]['taskContinueToken']))
     import rosnode
     killed, failed = rosnode.kill_nodes(['/relocation_node'])
     assert killed and not failed, (killed, failed)

@@ -9,7 +9,7 @@
 ## 编译与环境
 
 当前 ROS Noetic 工作区使用 TU Dortmund MPC。依赖可通过
-`sudo apt-get install ros-noetic-mpc-local-planner libsqlite3-dev` 安装。`build.sh` 会拉取固定版本源码，
+`sudo apt-get install ros-noetic-mpc-local-planner libsqlite3-dev libssl-dev` 安装。`build.sh` 会拉取固定版本源码，
 在本工作区里与自带 TEB 一起编译。发布版二进制在这套工作区的 WSL 动态测试中首次求解时崩溃。
 离线构建可提前把固定版本归档放入 `.tools/downloads/`，文件名和 SHA-256 见 `scripts/prepare_mpc_source.sh`。
 

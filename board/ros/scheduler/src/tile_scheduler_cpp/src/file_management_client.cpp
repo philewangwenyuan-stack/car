@@ -1,4 +1,6 @@
 #include "tile_scheduler_cpp/file_management_client.hpp"
+#include "tile_scheduler_cpp/map_save_directory.hpp"
+#include "tile_scheduler_cpp/scheduler_node_helpers.hpp"
 
 #include <curl/curl.h>
 
@@ -131,7 +133,7 @@ std::string mapFolderId(const std::string& directory) {
 
 bool namedMapAsset(const std::string& name) {
   static const std::set<std::string> names{"map.yaml", "map.pgm", "map_metadata.json",
-      "preview_overlay.jpg", "preview_raw.jpg", "preview_thumbnail.jpg"};
+      "preview_overlay.jpg", "preview_raw.jpg", "preview_thumbnail.jpg", "map_bundle.json"};
   return names.count(name) != 0;
 }
 
@@ -1531,16 +1533,18 @@ FileManagementResult FileManagementClient::uploadProjectSubdirectory(
     const auto map_id = mapFolderId(relative);
     const auto identity = map_ids.find(map_id);
     const auto& report_id = identity == map_ids.end() ? map_id : identity->second;
-    if (!map_id.empty() && relative == "map_states/" + map_id &&
-        std::find(files.begin(), files.end(), "plan_" + map_id + ".pcd") != files.end()) {
-      for (const auto& required : {"loc_" + map_id + ".pcd", std::string("raw_grid/map.yaml"),
-                                   std::string("raw_grid/map.pgm")}) {
-        struct stat info {};
-        if (::stat((local + "/" + required).c_str(), &info) != 0 || info.st_size <= 0)
-          return parseResult(0, "", "incomplete map " + map_id + ": missing " + required);
+    const bool map_folder = !map_id.empty() && relative == "map_states/" + map_id;
+    std::string manifest;
+    if (map_folder &&
+        (std::find(files.begin(), files.end(), "loc_" + map_id + ".pcd") != files.end() ||
+         std::find(files.begin(), files.end(), "plan_" + map_id + ".pcd") != files.end())) {
+      std::string error;
+      if (!buildMapBundleManifest(local, map_id, manifest, error)) {
+        return parseResult(0, "", "incomplete map " + map_id + ": " + error);
       }
     }
     for (const auto& file : files) {
+      if (map_folder && file == "map_bundle.json") continue;
       if (exclude_stcm && is_stcm_path(file)) {
         ++skipped_stcm_files;
         ROS_INFO_STREAM("Project map upload skipped STCM: project_id=" << project_id
@@ -1612,6 +1616,29 @@ FileManagementResult FileManagementClient::uploadProjectSubdirectory(
       const std::string nested_relative = relative.empty() ? directory : relative + "/" + directory;
       FileManagementResult nested = upload_directory(local + "/" + directory, remote_id, nested_relative);
       if (!nested.success) return nested;
+    }
+    if (!manifest.empty()) {
+      std::string path = "/tmp/tilecarrier-map-bundle-XXXXXX";
+      const int fd = ::mkstemp(&path[0]);
+      if (fd < 0) return parseResult(0, "", "could not stage map checksum manifest");
+      FILE* output = ::fdopen(fd, "wb");
+      if (!output) {
+        ::close(fd);
+        ::unlink(path.c_str());
+        return parseResult(0, "", "could not open staged map checksum manifest");
+      }
+      const bool written = ::fwrite(manifest.data(), 1, manifest.size(), output) == manifest.size();
+      const bool closed = ::fclose(output) == 0;
+      if (!written || !closed) {
+        ::unlink(path.c_str());
+        return parseResult(0, "", "could not write map checksum manifest");
+      }
+      const auto remote = map_id + "_map_bundle.json";
+      auto uploaded = uploadFileToFolder(path, remote_parent, true, remote, report_id);
+      ::unlink(path.c_str());
+      if (!uploaded.success) return uploaded;
+      local_file_paths.insert(relative + "/" + remote);
+      ++uploaded_files;
     }
     FileManagementResult ok;
     ok.success = true;
@@ -1805,11 +1832,6 @@ FileManagementResult FileManagementClient::downloadProjectDirectory(
 
   const std::string staging = local_directory + ".download_tmp";
   removeTree(staging);
-  if (!removeTree(local_directory)) {
-    return parseResult(0, "", "failed to remove local project before download");
-  }
-  ROS_INFO_STREAM("Local project removed before server download: project_id=" << project_id
-                  << " directory=" << local_directory);
   if (!ensureDirectory(staging)) return parseResult(0, "", "failed to create project staging directory");
   std::map<std::string, std::string> local_by_remote;
   local_by_remote[remote_root_id] = staging;
@@ -1835,6 +1857,7 @@ FileManagementResult FileManagementClient::downloadProjectDirectory(
   }
 
   int downloaded_files = 0;
+  std::set<std::string> received_paths;
   for (const auto& node : nodes) {
     if (node.type != 5) continue;
     const auto parent = local_by_remote.find(node.parent_id);
@@ -1901,6 +1924,10 @@ FileManagementResult FileManagementClient::downloadProjectDirectory(
       return content.request;
     }
     const auto directory = parent->second == staging ? "" : parent->second.substr(staging.size()+1);
+    if (!received_paths.insert(parent->second + "/" + localAssetName(directory, node.name)).second) {
+      removeTree(staging);
+      return parseResult(0, "", "duplicate map asset in project download");
+    }
     const auto name = localAssetName(directory, node.name);
     restoreGridYaml(content.content, node.name, name);
     const std::string target = parent->second + "/" + name;
@@ -1912,7 +1939,7 @@ FileManagementResult FileManagementClient::downloadProjectDirectory(
       return parseResult(0, "", "failed to write downloaded project file");
     }
     output.close();
-    if (::rename(temporary.c_str(), target.c_str()) != 0) {
+    if (!output || ::rename(temporary.c_str(), target.c_str()) != 0) {
       removeTree(staging);
       return parseResult(0, "", "failed to commit downloaded project file");
     }
@@ -2028,6 +2055,7 @@ FileManagementResult FileManagementClient::downloadProjectPaths(
     std::string relative_path;
   };
   std::vector<SelectedFile> selected_files;
+  std::set<std::string> selected_paths_seen;
   std::set<std::string> matched_requests;
   for (const auto& node : nodes) {
     if (node.type != 5 || !safeFileName(node.name)) continue;
@@ -2042,6 +2070,9 @@ FileManagementResult FileManagementClient::downloadProjectPaths(
           (relative.size() > requested.size() &&
            relative.compare(0, requested.size(), requested) == 0 &&
            relative[requested.size()] == '/')) {
+        if (!selected_paths_seen.insert(relative).second) {
+          return parseResult(0, "", "duplicate asset in selected download: " + relative);
+        }
         selected_files.push_back(SelectedFile{&node, relative});
         matched_requests.insert(requested);
         break;
@@ -2139,46 +2170,79 @@ FileManagementResult FileManagementClient::downloadProjectPaths(
       removeTree(staging);
       return parseResult(0, "", "failed to write selected project file");
     }
+    output.close();
+    if (!output) {
+      removeTree(staging);
+      return parseResult(0, "", "failed to close selected project file");
+    }
     ++downloaded_files;
   }
 
-  if (replace_local_project) {
-    if (!removeTree(local_directory)) {
+  // Validate every new bundle before making any of this download visible.
+  std::set<std::string> indexed_maps;
+  const bool has_index = requested_paths.count("project_index.json") != 0U &&
+                         !is_preserved("project_index.json");
+  if (has_index) {
+    try {
+      boost::property_tree::ptree index;
+      boost::property_tree::read_json(staging + "/project_index.json", index);
+      if (const auto maps = index.get_child_optional("maps")) {
+        for (const auto& item : *maps) {
+          const auto id = item.second.get<std::string>("mapId", "");
+          if (!id.empty()) indexed_maps.insert(scheduler_node_helpers::safeProjectPathSegment(id));
+        }
+      }
+    } catch (const std::exception&) {
       removeTree(staging);
-      return parseResult(0, "", "failed to remove local project before selected download");
+      return parseResult(0, "", "invalid downloaded project index");
     }
-    ROS_INFO_STREAM("Local project removed before task data activation: project_id="
-                    << project_id << " directory=" << local_directory);
+  }
+  for (const auto& requested : requested_paths) {
+    if (is_preserved(requested)) continue;
+    const auto map_id = mapFolderId(requested);
+    if (map_id.empty() || requested != "map_states/" + map_id) continue;
+    if (has_index && indexed_maps.count(map_id) == 0U) {
+      removeTree(staging);
+      return parseResult(0, "", "map is missing from downloaded project index: " + map_id);
+    }
+    std::string error;
+    if (!validateDownloadedMap(staging + "/" + requested, map_id, error)) {
+      removeTree(staging);
+      return parseResult(0, "", "invalid downloaded map " + map_id + ": " + error);
+    }
+    struct stat existing {};
+    if (!replace_local_project && (::lstat((local_directory + "/" + requested).c_str(), &existing) == 0 ||
+        errno != ENOENT)) {
+      removeTree(staging);
+      return parseResult(0, "", "local map directory must be preserved or replaced as a complete project: " + map_id);
+    }
+  }
+
+  if (replace_local_project && !removeTree(local_directory)) {
+    removeTree(staging);
+    return parseResult(0, "", "failed to remove local project before selected download");
   }
   if (!ensureDirectory(local_directory)) {
     removeTree(staging);
     return parseResult(0, "", "failed to create local project directory");
   }
-  if (normalized_preserved_paths.empty()) {
-    for (const auto& requested : requested_paths) {
-      const std::string source = staging + "/" + requested;
-      const std::string target = local_directory + "/" + requested;
-      const std::size_t slash = target.find_last_of('/');
-      if (slash == std::string::npos || !ensureDirectory(target.substr(0, slash)) ||
-          !removeTree(target) || ::rename(source.c_str(), target.c_str()) != 0) {
-        removeTree(staging);
-        return parseResult(0, "", "failed to activate selected project path: " + requested);
+  std::vector<std::string> activated_maps;
+  for (const auto& requested : requested_paths) {
+    if (is_preserved(requested)) continue;
+    const std::string source = staging + "/" + requested;
+    const std::string target = local_directory + "/" + requested;
+    const std::size_t slash = target.find_last_of('/');
+    if (slash == std::string::npos || !ensureDirectory(target.substr(0, slash)) ||
+        ::rename(source.c_str(), target.c_str()) != 0) {
+      for (auto it = activated_maps.rbegin(); it != activated_maps.rend(); ++it) {
+        if (::rename((local_directory + "/" + *it).c_str(), (staging + "/" + *it).c_str()) != 0) {
+          ROS_ERROR_STREAM("Failed to move a complete downloaded map back to staging: " << *it);
+        }
       }
+      removeTree(staging);
+      return parseResult(0, "", "failed to activate selected project path: " + requested);
     }
-  } else {
-    // Merge downloaded files one by one so preserved STCM and raw-grid files
-    // are never removed when refreshing the rest of an existing map directory.
-    for (const auto& selected : selected_files) {
-      const std::string source = staging + "/" + selected.relative_path;
-      const std::string target = local_directory + "/" + selected.relative_path;
-      const std::size_t slash = target.find_last_of('/');
-      if (slash == std::string::npos || !ensureDirectory(target.substr(0, slash)) ||
-          !removeTree(target) || ::rename(source.c_str(), target.c_str()) != 0) {
-        removeTree(staging);
-        return parseResult(0, "", "failed to merge selected project file: " +
-                                         selected.relative_path);
-      }
-    }
+    if (!mapFolderId(requested).empty()) activated_maps.push_back(requested);
   }
   removeTree(staging);
 

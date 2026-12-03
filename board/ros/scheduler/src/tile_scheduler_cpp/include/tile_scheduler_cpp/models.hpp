@@ -68,6 +68,7 @@ struct TaskRuntimeStatus {
   std::size_t current_path_index{0};
   std::size_t total_path_points{0};
   double progress_percent{0.0};
+  std::string continue_token;
   uint64_t started_at_ms{0};
   uint64_t finished_at_ms{0};
   std::string reason;

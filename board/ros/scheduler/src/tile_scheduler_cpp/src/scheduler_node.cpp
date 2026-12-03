@@ -84,6 +84,8 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
   pnh_.param<double>("lio_localization_wait_timeout_sec",
                      localization_wait_timeout_sec_, 120.0);
   pnh_.param<std::string>("persist_state_dir", persist_state_dir_, "temp/tile_scheduler_state");
+  pnh_.param("map_history_warn_free_mib", map_history_warn_free_mib_, 2048);
+  pnh_.param("map_history_warn_free_percent", map_history_warn_free_percent_, 10);
   loadActiveTaskIdentity();
   loadPersistedPlatformRequestToken();
   saved_map_preview_max_edge_ = std::max(64, saved_map_preview_max_edge_);
@@ -135,6 +137,9 @@ void SchedulerNode::start() {
   publishNavigationStop(3, "scheduler_startup");
   setNavigationMaxSpeed(navigation_max_speed_mps_);
   invalidateNavigationMap();
+  checkMapHistoryStorage();
+  map_history_timer_ = nh_.createWallTimer(ros::WallDuration(60.0),
+      [this](const ros::WallTimerEvent&) { checkMapHistoryStorage(); });
   video_streamer_.start();
   sl_link_server_->start();
   mqtt_bridge_->start();

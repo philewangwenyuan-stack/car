@@ -25,7 +25,7 @@ apt-get install -y ros-noetic-desktop-full ros-noetic-gazebo-ros-pkgs \
   ros-noetic-gazebo-ros-control ros-noetic-topic-tools ros-noetic-pcl-ros \
   ros-noetic-tf2-geometry-msgs ros-noetic-ackermann-msgs ros-noetic-costmap-converter \
   ros-noetic-move-base-msgs ros-noetic-dynamic-reconfigure ros-noetic-mpc-local-planner \
-  python3-rosdep python3-catkin-tools python3-yaml libsqlite3-dev \
+  python3-rosdep python3-catkin-tools python3-yaml libsqlite3-dev libssl-dev \
   build-essential cmake git pkg-config libgazebo11-dev libeigen3-dev \
   libpcl-dev libopencv-dev libcurl4-openssl-dev libmodbus-dev libgoogle-glog-dev
 if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then

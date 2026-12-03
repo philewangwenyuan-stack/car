@@ -55,4 +55,29 @@ int main(int argc, char** argv) {
   manager.tick(robot);
   require(manager.currentGoalIndex() == 0 && manager.state() == SchedulerState::Running);
   ROS_INFO("Heading completion checks passed: xy-only rejection, wrapped yaw, wheel stop, feedback, settling, invalid pose");
+
+  TaskConfig task;
+  task.project_id = "project";
+  task.task_id = "task";
+  manager.setTaskConfig(task);
+  manager.pauseFor(OperationState::Loading, "");
+  const auto loading = manager.runtimeStatus().continue_token;
+  require(!loading.empty());
+  require(!manager.claimContinue("other", "task", loading));
+  require(manager.claimContinue("project", "task", loading));
+  require(!manager.claimContinue("project", "task", loading));
+  manager.resumeRunning(OperationState::Transporting);
+  require(manager.runtimeStatus().continue_token.empty());
+  manager.pauseFor(OperationState::Unloading, "");
+  const auto unloading = manager.runtimeStatus().continue_token;
+  require(!manager.claimContinue("project", "task", loading));
+  require(manager.claimContinue("project", "task", unloading));
+  manager.pauseFor(OperationState::Loading, "");
+  const auto next_loading = manager.runtimeStatus().continue_token;
+  require(!manager.claimContinue("project", "task", loading));
+  TaskManager restarted(nh);
+  restarted.setTaskConfig(task);
+  restarted.pauseFor(OperationState::Loading, "");
+  require(!restarted.claimContinue("project", "task", next_loading));
+  ROS_INFO("Task continuation checks passed: identity, duplicate, unload stage, repeated stage and restart");
 }

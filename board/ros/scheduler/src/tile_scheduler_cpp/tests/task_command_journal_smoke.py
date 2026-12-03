@@ -44,13 +44,18 @@ def main():
                 start("roscore", "-p", str(port))
                 wait(rosgraph.is_master_online, 20)
                 rospy.init_node("task_command_journal_fixture", disable_signals=True)
+                heading_check = binary.with_name("heading_goal_check")
+                subprocess.run([str(heading_check)], check=True, timeout=30, stdout=log, stderr=subprocess.STDOUT)
                 replies = []
+                statuses = []
                 incoming = rospy.Publisher("/tile_scheduler/mqtt/incoming", String, queue_size=2)
 
                 def receive(message):
                     envelope = json.loads(message.data)
                     if envelope["topic"].endswith("/reply"):
                         replies.append(envelope)
+                    if isinstance(envelope["payload"], dict) and "reported" in envelope["payload"]:
+                        statuses.append(envelope["payload"]["reported"])
 
                 subscription = rospy.Subscriber("/tile_scheduler/mqtt/outgoing", String, receive)
                 rospy.set_param("/tile_scheduler_cpp", dict(
@@ -59,6 +64,7 @@ def main():
                     mqtt_network_latency_enabled=False, mqtt_traffic_log_enabled=False,
                     mqtt_username="", mqtt_password="", file_management_enabled=False,
                     chassis_modbus_tcp_enabled=False, elevator_enabled=False, sl_linka_port=0,
+                    map_history_warn_free_percent=101, mqtt_status_period_sec=.3,
                 ))
 
                 def start_scheduler():
@@ -79,6 +85,7 @@ def main():
                         if r["topic"] == topic + "/reply" and r["payload"].get("requestId") == request_id), None))
 
                 scheduler = start_scheduler()
+                wait(lambda: any(status.get("mapHistoryDiskLow") is True for status in statuses))
                 first = send("task/start", "start-1")
                 assert first["result"] == "failed" and "active task" in first["message"], first
                 assert send("task/start", "start-1") == first

@@ -25,7 +25,7 @@
   <arg name="lidar_backend" default="gpu_ray"/>
   <arg name="lio_mode" default="idle"/>
   <arg name="navigation" default="false"/>
-  <arg name="mpc_solver" default="ipopt"/>
+  <arg name="mpc_solver" default="acados"/>
   <arg name="mpc_timing" default="false"/>
   <arg name="sim_max_forward_speed_mps" default="0.25"/>
   <arg name="map_directory" default="$(find super_lio)/map"/>

@@ -1,5 +1,7 @@
 #include "tile_scheduler_cpp/task_manager.hpp"
 
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <cmath>
 #include <ctime>
 
@@ -11,7 +13,8 @@ uint64_t nowMs() {
 }
 }  // namespace
 
-TaskManager::TaskManager(ros::NodeHandle& nh) {
+TaskManager::TaskManager(ros::NodeHandle& nh)
+    : continue_epoch_(boost::uuids::to_string(boost::uuids::random_generator()())) {
   nh.param("path_waypoint_radius", waypoint_radius_, 0.30);
   nh.param("navigation_stall_timeout_sec", stall_timeout_, 30.0);
   nh.param<double>("path_goal_reach_dist", goal_reach_dist_, 0.15);
@@ -108,12 +111,14 @@ void TaskManager::pause() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (state_ == SchedulerState::Running) {
     state_ = SchedulerState::Paused;
+    ++pause_revision_;
   }
 }
 
 void TaskManager::pauseFor(OperationState state, const std::string& reason) {
   std::lock_guard<std::mutex> lock(mutex_);
   state_ = SchedulerState::Paused;
+  ++pause_revision_;
   operation_state_ = state;
   stop_reason_ = reason;
 }
@@ -147,7 +152,25 @@ void TaskManager::stop(const std::string& reason) {
 
 void TaskManager::setOperationState(OperationState state) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (state_ == SchedulerState::Paused && operation_state_ != state) ++pause_revision_;
   operation_state_ = state;
+}
+
+std::string TaskManager::continueTokenLocked() const {
+  if (state_ != SchedulerState::Paused || task_.project_id.empty() || task_.task_id.empty() ||
+      (operation_state_ != OperationState::Loading && operation_state_ != OperationState::Unloading &&
+       operation_state_ != OperationState::Parking && operation_state_ != OperationState::Transporting &&
+       operation_state_ != OperationState::ReturningToLoading)) return {};
+  return continue_epoch_ + ":" + std::to_string(started_at_ms_) + ":" + std::to_string(pause_revision_);
+}
+
+bool TaskManager::claimContinue(const std::string& project, const std::string& task,
+                                const std::string& token) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (token.empty() || task_.project_id != project || task_.task_id != task ||
+      token != continueTokenLocked()) return false;
+  ++pause_revision_;
+  return true;
 }
 
 void TaskManager::setCurrentMapContext(const std::string& project_id,
@@ -267,6 +290,7 @@ TaskRuntimeStatus TaskManager::runtimeStatus() const {
   status.map_id = task_.map_id;
   status.state = state_;
   status.operation_state = operation_state_;
+  status.continue_token = continueTokenLocked();
   status.current_path_index = std::min(current_goal_index_, active_path_.points.size());
   status.total_path_points = active_path_.points.size();
   status.progress_percent = status.total_path_points == 0U

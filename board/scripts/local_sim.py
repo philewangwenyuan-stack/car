@@ -18,7 +18,8 @@ p.add_argument('--headless', action='store_true')
 p.add_argument('--lidar-backend', choices=['gpu_ray', 'cpu'], default='gpu_ray',
                help='use cpu when the Gazebo server has no hardware OpenGL display')
 p.add_argument('--offline', action='store_true', help='ROS test transport instead of MQTT')
-p.add_argument('--mpc-solver', choices=['ipopt', 'acados'], default='ipopt')
+p.add_argument('--mpc-solver', choices=['acados', 'ipopt'], default='acados',
+               help='MPC solver (default: acados)')
 p.add_argument('--scheduler-config', default=str(SIMULATION / 'config/local_scheduler.yaml'))
 p.add_argument('--dry-run', action='store_true')
 a = p.parse_args()

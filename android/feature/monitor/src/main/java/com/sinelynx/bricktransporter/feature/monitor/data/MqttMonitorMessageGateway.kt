@@ -136,8 +136,8 @@ class MqttMonitorMessageGateway @Inject constructor(
     override suspend fun startTask(deviceId: String, taskId: String): Result<Unit> =
         mqttClient.startTask(deviceId, taskId)
 
-    override suspend fun continueTask(deviceId: String, taskId: String): Result<Unit> =
-        mqttClient.continueTask(deviceId, taskId)
+    override suspend fun continueTask(deviceId: String, taskId: String, taskContinueToken: String): Result<Unit> =
+        mqttClient.continueTask(deviceId, taskId, taskContinueToken)
 
     override suspend fun pauseTask(deviceId: String, taskId: String): Result<Unit> =
         mqttClient.pauseTask(deviceId, taskId)

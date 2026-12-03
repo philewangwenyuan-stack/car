@@ -1198,12 +1198,14 @@ class MonitorViewModel @Inject constructor(
             ToastUtils.showError("设备尚未上报任务 ID，无法继续任务")
             return
         }
+        val continueToken = latestDeviceStatuses[deviceId]
+            ?.takeIf { it.taskId == taskId }?.taskContinueToken.orEmpty()
         val pathRequestGeneration = prepareGlobalPathRequest(deviceId, taskId)
         executeTaskAfterEnsuringAutomaticMode(
             deviceId = deviceId,
             taskId = taskId,
             successMessage = "继续运输指令发送成功",
-            sendTask = { messageGateway.continueTask(deviceId, taskId) },
+            sendTask = { messageGateway.continueTask(deviceId, taskId, continueToken) },
             onTaskSuccess = { startGlobalPathPolling(deviceId, taskId, pathRequestGeneration) },
         )
     }

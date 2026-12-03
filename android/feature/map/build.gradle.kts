@@ -5,6 +5,9 @@ plugins {
 
 android {
     namespace = "com.sinelynx.bricktransporter.feature.map"
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
 }
 
 dependencies {

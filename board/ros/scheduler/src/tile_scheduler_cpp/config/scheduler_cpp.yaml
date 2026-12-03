@@ -26,6 +26,9 @@ task_execution_log_enabled: true
 task_execution_log_file_name: task_execution_history.jsonl
 # 保存地图时生成的原始及叠层预览图最长边，单位像素。
 saved_map_preview_max_edge: 640
+# 地图历史所在分区任一可用空间门限触发告警，0 关闭相应门限。
+map_history_warn_free_mib: 2048
+map_history_warn_free_percent: 10
 
 default_path_spacing: 0.925
 path_waypoint_radius: 0.30

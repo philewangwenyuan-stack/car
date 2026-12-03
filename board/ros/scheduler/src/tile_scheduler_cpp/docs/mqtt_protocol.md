@@ -873,10 +873,14 @@ Topic：`rg/cloud/deviceCtrl/{devCode}/task/continue`
 
 `task/start` 和 `task/continue` 支持应用提供 `requestId`。同一设备、同一指令的重投须复用原 ID。板端在调度前持久记录设备、请求 ID、动作、项目和任务，完成后记录回执。即使板端重启，重投也会返回已经记录的回执。同一个 ID 用在其他动作、项目或任务会被拒绝。若重启时仅有请求记录、尚无结果，板端提示刷新车辆状态并等待人工核对。未提供请求 ID 的旧客户端无法使用跨重启去重。
 
+继续任务必须携带用户点击时从车辆状态 `reported.taskContinueToken` 读取的令牌。令牌与本次启动后的任务执行和当前等待阶段关联，同一令牌仅能占用一次。车辆转入下一阶段、再次进入同名等待阶段或重启后，旧令牌都会失效，即使请求 ID 不同。应用收到阶段变化或缺少令牌的提示时应刷新车辆状态，由操作员重新确认。
+
 ```json
 {
   "projectId": "232d2644-928b-67b4-8252-3a1b8a819ba2",
-  "taskId": "task_001"
+  "taskId": "task_001",
+  "taskContinueToken": "<本次车辆状态中的令牌>",
+  "requestId": "<本次指令的唯一 ID>"
 }
 ```
 
@@ -1397,9 +1401,11 @@ Topic：
 | `mapIds` | 条件必填 | 需要下载的地图 ID 数组；`includeProjectIndex=false` 时至少包含一个 |
 | `includeProjectIndex` | 否 | 是否同时下载并激活 `project_index.json`，默认 `false` |
 
-下载路径为 `map_states/<mapId>/`，不会删除整个本地项目，也不会下载未列出的地图。本地已经登记相同
-`projectId + mapId` 时，不再检查地图文件完整性，并保留本地 `<mapId>.stcm` 与整个 `raw_grid/`；
-描述文件、预览图以及地图目录中的其他文件仍从服务器下载并合并到本地。下载完成后通过
+选择下载和任务下载以 `map_states/<mapId>/` 为单位。已登记的地图整套复用，包括定位 PCD、栅格、元数据和预览。新地图先暂存校验，再整目录发布。整项目更新先校验索引中引用的地图，再原子交换项目目录并在 `map_save_history/` 保留上一版。已加载该项目定位时需先退出定位，避免运行中的旧点云和新栅格混用。
+
+新上传的 MID-360 地图会在最后提交包含 SHA-256 的 `map_bundle.json`。下载发现清单和文件不一致时会拒绝发布。历史地图没有清单时检查核心资产、元数据身份和栅格可读性。地图历史目录所在分区默认在可用空间低于 2048 MiB 或 10% 时告警，设备状态字段为 `reported.mapHistoryDiskLow`。
+
+下载完成后通过
 `/map/downloadSelected/reply` 返回最终结果，而不是先返回 `accepted`。任务处于 `planning`、`running`
 或 `paused` 状态时拒绝下载，防止覆盖任务正在使用的地图。
 

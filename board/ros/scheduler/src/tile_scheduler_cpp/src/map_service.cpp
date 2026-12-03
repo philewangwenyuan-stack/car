@@ -412,6 +412,21 @@ bool MapService::deleteMap(const std::string& project_id, const std::string& map
   return saved;
 }
 
+bool MapService::unregisterMap(const std::string& project_id, const std::string& map_id) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto key = objectKey(project_id, map_id);
+  const auto existing = map_registry_.find(key);
+  if (existing == map_registry_.end()) return true;
+  auto metadata = existing->second;
+  map_registry_.erase(existing);
+  if (!saveMapRegistryLocked()) {
+    map_registry_.emplace(key, std::move(metadata));
+    return false;
+  }
+  if (active_project_id_ == project_id && active_map_id_ == map_id) active_map_id_ = "LIVE_MAP";
+  return true;
+}
+
 bool MapService::setMapStcmPath(const std::string& project_id, const std::string& map_id, const std::string& stcm_path) {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto it = map_registry_.find(objectKey(project_id, map_id));
@@ -526,8 +541,9 @@ bool MapService::registerMap(const std::string& project_id,
   if (has_description) {
     metadata.alignment_yaw_available = described.alignment_yaw_available;
     metadata.alignment_yaw_deg = described.alignment_yaw_deg;
+    metadata.local_snapshot = described.local_snapshot;
   }
-  if (!writeMapDescriptionLocked(metadata)) return false;
+  if (!has_description && !writeMapDescriptionLocked(metadata)) return false;
   return saveMapRegistryLocked();
 }
 
