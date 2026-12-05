@@ -30,7 +30,11 @@ cd /path/to/board
 bash scripts/local_sim.sh
 ```
 
-默认启动两层 Gazebo 场景、车辆/雷达/IMU、模拟 PLC、调度和原导航节点。Super-LIO 初始待命，由 APP 下发建图或定位指令后启动。无图形显示时加 `--headless`，继续使用旧地图和单层场景时加 `--scene single_floor`。两层场景详情见 [TWO_FLOOR_SIMULATION.md](TWO_FLOOR_SIMULATION.md)。
+在线 APP 模式默认从 HNLBZF 三层启动，包含车辆、雷达、IMU、模拟 PLC、调度和导航节点。Super-LIO 初始待命，由 APP 下发建图或定位指令后启动。无图形窗口时加 `--headless`。两层物理电梯用 `--scene two_floor`，单层场景用 `--scene single_floor`。两层场景详情见 [TWO_FLOOR_SIMULATION.md](TWO_FLOOR_SIMULATION.md)。
+
+本机默认使用 Gazebo GPU 雷达（`gpu_ray`）。即使加了 `--headless`，Gazebo 服务端仍需可用的 OpenGL。本机入口检测到 WSLg X11 套接字后会让服务端使用 WSLg 的 `:0` 显示。要指定其他服务端显示，可设置 `TRANSCAR_GAZEBO_SERVER_DISPLAY`，需要认证时一并设置 `TRANSCAR_GAZEBO_SERVER_XAUTHORITY`。没有可用的渲染显示时，用 `--headless --lidar-backend cpu` 启动。
+
+无界面 CPU 模式默认不使用 SSH 转发的显示，也关闭间接 GL。Gazebo 服务端退出时，启动器会关闭本次仿真。排查缺少 `/map` 时先检查 `/clock`，再确认 `/tile_lio_mode` 已进入 `mapping` 或 `relocation`。
 
 本机入口设置 `ROS_MASTER_URI=http://127.0.0.1:11311`、`ROS_IP=127.0.0.1`，使用 Gazebo `/clock`。PLC 仅监听 `127.0.0.1:1502`。两层模式通过 Gazebo 关节反馈驱动电梯，单层模式使用本机模拟信号。常规入口启用 MQTT 和原文件服务，文件服务的本地目录为 `runtime/two_floor/state`（单层为 `runtime/local/state`）。离线测试模式关闭外部文件服务。导航节点需要地图和有效定位才能接收目标。
 
@@ -96,7 +100,7 @@ APP 保存的 PCD 和地图元数据进入当前场景的 `state/projects/<项�
 
 ## 4. 可选的电脑调试入口
 
-使用 HNLBZF 三层建筑时，在启动命令中加入 `--scene hnlbzf`。车辆从三层出发，施工电梯为静态模型，调度状态存放在 `runtime/hnlbzf/state`。
+独立建图、导航和离线 APP 模式默认使用两层场景。用 `--scene hnlbzf` 可进入 HNLBZF 三层。车辆从三层出发，施工电梯为静态模型，调度状态存放在 `runtime/hnlbzf/state`。
 
 电脑可用 `bash scripts/local_sim.sh mapping --map-name my_map` 和 `navigation --map-name my_map` 独立调试，建图和导航时选择同一个场景。备用服务工具 `scripts/local_map.py` 根据当前场景使用 `maps/two_floor`、`maps/hnlbzf` 或 `maps/local`。APP 项目地图通过平板地图管理保存。
 

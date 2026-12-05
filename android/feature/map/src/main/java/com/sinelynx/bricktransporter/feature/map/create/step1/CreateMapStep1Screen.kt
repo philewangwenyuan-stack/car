@@ -1,5 +1,7 @@
 package com.sinelynx.bricktransporter.feature.map.create.step1
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,7 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import com.sinelynx.bricktransporter.feature.map.ui.RobotPoseIcon
+import com.sinelynx.bricktransporter.feature.map.ui.RasterMapRobotFootprint
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -119,8 +121,11 @@ fun CreateMapStep1Screen(
     onEmergencyStopClick: () -> Unit,
     onConfirmEmergencyStop: () -> Unit,
     onNextClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRequestManualControl: () -> Unit = {},
 ) {
+    BackHandler(onBack = onCancelClick)
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -151,6 +156,7 @@ fun CreateMapStep1Screen(
                 CreateMapCanvasPanel(
                     uiState = uiState,
                     onJoystickChanged = onJoystickChanged,
+                    onRequestManualControl = onRequestManualControl,
                     onRadarCommandClick = onRadarCommandClick,
                     onRelocalizationPositionChanged = onRelocalizationPositionChanged,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -175,6 +181,7 @@ fun CreateMapStep1Screen(
             CreateMapCanvasPanel(
                 uiState = uiState,
                 onJoystickChanged = onJoystickChanged,
+                onRequestManualControl = onRequestManualControl,
                 onRadarCommandClick = onRadarCommandClick,
                 onRelocalizationPositionChanged = onRelocalizationPositionChanged,
                 modifier = Modifier
@@ -189,9 +196,11 @@ fun CreateMapStep1Screen(
             onCancelClick = onCancelClick,
             onNextClick = onNextClick,
             nextText = if (uiState.isSaving) "保存中..." else "保存",
-            nextEnabled = uiState.raster != null && uiState.mappingSessionId != null,
+            nextEnabled = !uiState.isBusy && uiState.raster != null && uiState.mappingSessionId != null,
             isLoading = uiState.isSaving,
-            cancelText = "取消建图",
+            cancelText = if (uiState.isCancelling) "正在退出建图…" else "取消建图",
+            cancelEnabled = !uiState.isBusy,
+            cancelLoading = uiState.isCancelling,
         )
     }
 
@@ -234,6 +243,7 @@ fun CreateMapStep1Screen(
 private fun CreateMapCanvasPanel(
     uiState: CreateMapStep1UiState,
     onJoystickChanged: (JoystickPosition) -> Unit,
+    onRequestManualControl: () -> Unit,
     onRadarCommandClick: (CreateMapRadarCommand) -> Unit,
     onRelocalizationPositionChanged: (MapWorldPoint) -> Unit,
     modifier: Modifier = Modifier
@@ -253,7 +263,7 @@ private fun CreateMapCanvasPanel(
 
         androidx.compose.material3.Button(
             onClick = { onRadarCommandClick(CreateMapRadarCommand.ENTER_MAPPING) },
-            enabled = uiState.radarCommandInFlight == null && !uiState.isSaving,
+            enabled = uiState.isConnected && !uiState.isBusy,
             modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
         ) {
             Text(when {
@@ -265,6 +275,7 @@ private fun CreateMapCanvasPanel(
         if (uiState.raster == null) {
             Text(
                 text = when {
+                    uiState.isCancelling -> "正在等待设备退出建图"
                     uiState.radarCommandInFlight != null -> "正在启动建图"
                     uiState.mappingSessionId != null -> "等待本次建图的第一帧"
                     else -> "点击右上角开启建图"
@@ -273,14 +284,39 @@ private fun CreateMapCanvasPanel(
             )
         }
         
-        // 顶层右下角：只有手动模式显示摇杆
-        if (uiState.isJoystickControlAllowed && !uiState.isSaving && uiState.radarCommandInFlight == null) {
-            VirtualDirectionPad(
-                size = 200.dp,
-                onPositionChanged = onJoystickChanged,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(24.dp)
+        if (uiState.isConnected && !uiState.isRelocalizationEditing) {
+            val controlModifier = Modifier.align(Alignment.BottomEnd).padding(24.dp)
+            when {
+                uiState.isDeviceEmergencyStopped -> Text("急停已触发，遥控不可用", modifier = controlModifier)
+                uiState.mappingActive && uiState.mappingSessionId == null ->
+                    Text("设备正在为其他地图建图", modifier = controlModifier)
+                !uiState.hasControlStatus && !uiState.isBusy ->
+                    Text("正在等待设备状态，暂不可遥控", modifier = controlModifier)
+                uiState.isAutomaticControl || uiState.isSwitchingToManual -> {
+                    androidx.compose.material3.Button(
+                        onClick = onRequestManualControl,
+                        enabled = !uiState.isBusy,
+                        modifier = controlModifier,
+                    ) {
+                        Text(if (uiState.isSwitchingToManual) "正在切换手动模式…" else "切换手动遥控")
+                    }
+                }
+                uiState.isJoystickControlAllowed && !uiState.isBusy -> VirtualDirectionPad(
+                    size = 200.dp,
+                    onPositionChanged = onJoystickChanged,
+                    modifier = controlModifier,
+                    allowBoundaryLock = false,
+                )
+            }
+        }
+
+        if (uiState.raster != null && uiState.mappingSessionId != null && uiState.robotPose == null) {
+            Text(
+                text = "等待 Super-LIO 发布建图位姿",
+                modifier = Modifier.align(Alignment.TopStart)
+                    .padding(16.dp)
+                    .background(Color(0xE6F6F8FB), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
         
@@ -628,7 +664,6 @@ private fun RelocalizationActionButton(
 /**
  * 在画布上绘制人工重定位位姿标记（蓝色圆点 + 黑色方向线 + 末端实心圆）。
  *
- * 视觉约定同 `RobotPoseIcon`：
  * - 圆心用蓝色实心 + 白色内点，强调当前位置；
  * - 方向线从圆心指向 `(cos(rad), -sin(rad))` 计算得到的「上方」端点，
  *   屏幕 Y 轴向下为正，因此用 `-sin` 反转；
@@ -725,33 +760,11 @@ private fun CreateMapRasterLayer(
             MapDataLoadingPage()
         }
 
-        // 绘制机器人最新位置指示器，使用 ic_robot 图标
-        if (image != null && canvasSize.width > 0 && canvasSize.height > 0) {
-            uiState.robotPose?.let { pose ->
-                val raster = uiState.raster ?: return@let
-                val bitmapWidth = image.width
-                val bitmapHeight = image.height
-                val transform = fitTransform(
-                    Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
-                    bitmapWidth,
-                    bitmapHeight
-                )
-                val center = worldToScreen(
-                    MapWorldPoint(pose.x, pose.y),
-                    raster,
-                    bitmapWidth,
-                    bitmapHeight,
-                    transform
-                )
-                if (center != null) {
-                    RobotPoseIcon(
-                        center = center,
-                        headingDeg = pose.headingDeg,
-                        markerSize = 30.dp
-                    )
-                }
-            }
+        if (image != null && raster != null) {
+            RasterMapRobotFootprint(uiState.robotPose, raster, image.width to image.height)
+        }
 
+        if (image != null && canvasSize.width > 0 && canvasSize.height > 0) {
             // 在重定位编辑态下，把用户已选定的位姿在世界坐标系上绘制成蓝色圆点+朝向线，
 // 方便随时校对选点是否落在合适的位置。
             if (uiState.isRelocalizationEditing) {

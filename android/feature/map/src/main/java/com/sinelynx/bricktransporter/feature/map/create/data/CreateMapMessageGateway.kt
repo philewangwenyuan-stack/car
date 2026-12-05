@@ -10,6 +10,9 @@ import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRecordedP
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRaster
 import com.sinelynx.bricktransporter.feature.map.create.model.MapWorldPoint
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+
+data class CreateMapSnapshot(val raster: CreateMapRaster, val robotPose: DevicePosePayload?)
 
 /**
  * 新建地图与编辑流程的底层通信网关接口。
@@ -28,6 +31,11 @@ interface CreateMapMessageGateway {
  
     /** 当前底层通信客户端是否已处于连接状态。 */
     fun isConnected(): Boolean
+
+    val connectionUpdates: Flow<Boolean> get() = flowOf(isConnected())
+
+    suspend fun switchToManualControl(deviceId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("当前设备不支持切换手动遥控"))
     
     /** 开启定时/长连接订阅设备状态上报。 */
     suspend fun startDeviceStatusUpdates(): Result<Unit>
@@ -48,7 +56,7 @@ interface CreateMapMessageGateway {
     suspend fun cancelMapping(deviceId: String, sessionId: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("当前设备不支持取消建图"))
 
-    suspend fun requestMappingSnapshot(deviceId: String, sessionId: String): Result<CreateMapRaster> =
+    suspend fun requestMappingSnapshot(deviceId: String, sessionId: String): Result<CreateMapSnapshot> =
         Result.failure(UnsupportedOperationException("当前设备不支持建图预览"))
 
     suspend fun saveMapping(

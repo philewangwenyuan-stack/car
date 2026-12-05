@@ -94,7 +94,12 @@ uint64_t LioBridge::mapRevision() const {
 
 RobotStatus LioBridge::latestStatus() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return status_;
+  auto status = status_;
+  if (!status.mapping_session_id.empty() && status.has_pose &&
+      (ros::WallTime::now() - last_odom_wall_).toSec() > 2.0) {
+    status.has_pose = false;
+  }
+  return status;
 }
 
 void LioBridge::mapCallback(const nav_msgs::OccupancyGridConstPtr& msg) {
@@ -150,6 +155,7 @@ void LioBridge::odomCallback(const nav_msgs::OdometryConstPtr& msg) {
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
+  if (!mapping_started_at_.isZero() && msg->header.stamp < mapping_started_at_) return;
   if ((registration_gate_enabled_ || msg->header.frame_id == "odom") && lio_mode_ == "relocation" &&
       (status_.radar_localization_message == "map_loading" ||
        (map_loaded_ && (!match_confirmed_ || msg->header.stamp < initial_request_stamp_)))) {
@@ -268,7 +274,13 @@ void LioBridge::evaluateRegistrationFrame(const ros::Time& stamp) {
     return;
   }
   const auto frame = found->second;
-  if (found != pending_registration_.begin()) valid_frames_ = 0;
+  // IMU-rate odometry also publishes between lidar registrations. Only a
+  // skipped registration diagnostic breaks the consecutive registration count.
+  if (std::any_of(pending_registration_.begin(), found, [](const auto& pending) {
+        return pending.second.has_diagnostics;
+      })) {
+    valid_frames_ = 0;
+  }
   pending_registration_.erase(pending_registration_.begin(), std::next(found));
   if (!paired_registration_stamp_.isZero() &&
       (stamp - paired_registration_stamp_).toSec() >= registration_max_age_sec_) {

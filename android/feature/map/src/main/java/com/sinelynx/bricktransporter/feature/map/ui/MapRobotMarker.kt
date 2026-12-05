@@ -1,34 +1,24 @@
 package com.sinelynx.bricktransporter.feature.map.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sinelynx.bricktransporter.core.model.state.DevicePosePayload
-import com.sinelynx.bricktransporter.feature.map.R
+import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRaster
 import com.sinelynx.bricktransporter.feature.map.viewmodel.MapGeo
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -175,56 +165,116 @@ fun FittedMapPath(
 }
 
 @Composable
-fun BoxScope.FittedMapRobotMarker(
+fun FittedMapRobotMarker(
     pose: DevicePosePayload?,
     geo: MapGeo?,
     mapImageSize: Pair<Int, Int>?,
     bitmapSize: Pair<Int, Int>?,
-    markerSize: Dp = 40.dp,
     viewportScale: Float = 1f,
     viewportOffset: Offset = Offset.Zero
 ) {
-    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { viewportSize = it }
-    )
+    pose ?: return
+    geo ?: return
+    val gridSize = mapImageSize ?: (geo.mapWidth to geo.mapHeight)
+    val bmpSize = bitmapSize ?: return
     val bitmapPoint = robotPoseToBitmapPoint(pose, geo, mapImageSize, bitmapSize) ?: return
-    val bmpSize = bitmapSize ?: mapImageSize ?: return
-    val viewportPoint = bitmapPointToViewportPoint(
-        bitmapPoint = bitmapPoint,
-        viewportSize = viewportSize,
-        bitmapSize = bmpSize,
-        viewportScale = viewportScale,
-        viewportOffset = viewportOffset,
-    ) ?: return
-    RobotPoseIcon(
-        center = viewportPoint,
-        headingDeg = pose?.headingDeg ?: 0f,
-        markerSize = markerSize
-    )
+    Canvas(
+        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "车辆轮廓及朝向" },
+    ) {
+        val viewportSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val center = bitmapPointToViewportPoint(
+            bitmapPoint, viewportSize, bmpSize, viewportScale, viewportOffset,
+        ) ?: return@Canvas
+        val scale = minOf(
+            viewportSize.width / bmpSize.first.toFloat(),
+            viewportSize.height / bmpSize.second.toFloat(),
+        ) * viewportScale
+        val pixelsPerMeter = Offset(
+            x = scale * bmpSize.first / gridSize.first / geo.resolution,
+            y = scale * bmpSize.second / gridSize.second / geo.resolution,
+        )
+        val footprint = projectRobotFootprint(center, pose.headingDeg, geo.headingDeg, pixelsPerMeter)
+            ?: return@Canvas
+        val outline = polygonPath(footprint.outline)
+        val color = Color(0xFF006EA5)
+        drawPath(outline, color.copy(alpha = 0.28f))
+        drawPath(outline, color, style = Stroke(1.dp.toPx(), join = StrokeJoin.Round))
+        drawPath(polygonPath(footprint.arrow), color)
+    }
 }
 
 @Composable
-fun BoxScope.RobotPoseIcon(
+internal fun RasterMapRobotFootprint(
+    pose: DevicePosePayload?,
+    raster: CreateMapRaster,
+    bitmapSize: Pair<Int, Int>,
+    zoom: Float = 1f,
+    pan: Offset = Offset.Zero,
+) {
+    FittedMapRobotMarker(
+        pose = pose,
+        geo = MapGeo(
+            mapWidth = raster.rawGridWidth,
+            mapHeight = raster.rawGridHeight,
+            resolution = raster.geo.resolution,
+            originX = raster.geo.originX,
+            originY = raster.geo.originY,
+            headingDeg = raster.geo.headingDeg,
+        ),
+        mapImageSize = null,
+        bitmapSize = bitmapSize,
+        viewportScale = zoom,
+        viewportOffset = pan,
+    )
+}
+
+// 车式导航 costmap_common_params.yaml 的轮廓。base_link 在后轴中心，+X 朝车头。
+private const val FRONT_EDGE_METERS = 1.57f
+private const val REAR_EDGE_METERS = -0.65f
+private const val HALF_WIDTH_METERS = 0.555f
+
+internal data class RobotFootprintProjection(val outline: List<Offset>, val arrow: List<Offset>)
+
+internal fun projectRobotFootprint(
     center: Offset,
     headingDeg: Float,
-    markerSize: Dp = 40.dp
-) {
-    val density = LocalDensity.current
-    val sizePx = with(density) { markerSize.toPx() }
-    Image(
-        painter = painterResource(id = R.drawable.ic_robot),
-        contentDescription = "机器人位置",
-        modifier = Modifier
-            .offset {
-                IntOffset(
-                    x = (center.x - sizePx / 2f).roundToInt(),
-                    y = (center.y - sizePx / 2f).roundToInt()
-                )
-            }
-            .size(markerSize)
-            .graphicsLayer(rotationZ = headingDeg)
+    mapHeadingDeg: Float,
+    pixelsPerMeter: Offset,
+): RobotFootprintProjection? {
+    val headingOnMapDeg = headingDeg - mapHeadingDeg
+    if (!center.x.isFinite() || !center.y.isFinite() || !headingOnMapDeg.isFinite() ||
+        !pixelsPerMeter.x.isFinite() || !pixelsPerMeter.y.isFinite() ||
+        pixelsPerMeter.x <= 0f || pixelsPerMeter.y <= 0f
+    ) return null
+    val radians = Math.toRadians(headingOnMapDeg.toDouble())
+    val c = cos(radians).toFloat()
+    val s = sin(radians).toFloat()
+    fun project(forward: Float, left: Float) = center + Offset(
+        x = (forward * c - left * s) * pixelsPerMeter.x,
+        y = -(forward * s + left * c) * pixelsPerMeter.y,
     )
+
+    return RobotFootprintProjection(
+        outline = listOf(
+            project(FRONT_EDGE_METERS, HALF_WIDTH_METERS),
+            project(REAR_EDGE_METERS, HALF_WIDTH_METERS),
+            project(REAR_EDGE_METERS, -HALF_WIDTH_METERS),
+            project(FRONT_EDGE_METERS, -HALF_WIDTH_METERS),
+        ),
+        arrow = listOf(
+            project(1.32f, 0f),
+            project(0.86f, 0.26f),
+            project(0.86f, 0.09f),
+            project(0f, 0.09f),
+            project(0f, -0.09f),
+            project(0.86f, -0.09f),
+            project(0.86f, -0.26f),
+        ),
+    )
+}
+
+private fun polygonPath(points: List<Offset>) = Path().apply {
+    moveTo(points.first().x, points.first().y)
+    points.drop(1).forEach { lineTo(it.x, it.y) }
+    close()
 }

@@ -23,6 +23,7 @@
 #include <netdb.h>
 #include <regex>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -37,6 +38,16 @@
 namespace tile_scheduler_cpp {
 namespace {
 thread_local std::string command_request_id;
+using MqttClock = std::chrono::steady_clock;
+
+long long mqttElapsedMs(MqttClock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(MqttClock::now() - start).count();
+}
+
+std::size_t mqttRequestTrace() {
+  return command_request_id.empty() ? 0 : std::hash<std::string>{}(command_request_id);
+}
+
 std::mutex request_cache_mutex;
 struct CachedCommand { std::string topic, reply; };
 std::map<std::string, CachedCommand> request_cache;
@@ -962,7 +973,7 @@ private:
     return fd;
   }
 
-  bool readExact(uint8_t* data, std::size_t size) {
+  bool readExact(uint8_t* data, std::size_t size, bool allow_idle_timeout = false) {
     std::size_t got = 0;
     while (running_.load() && got < size) {
       const ssize_t n = ::recv(socket_fd_, data + got, size - got, 0);
@@ -970,36 +981,46 @@ private:
         got += static_cast<std::size_t>(n);
         continue;
       }
+      if (n < 0 && errno == EINTR) continue;
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        return false;
+        if (allow_idle_timeout && got == 0) return false;
+        throw std::runtime_error("mqtt receive timed out inside a packet: read_bytes=" +
+                                 std::to_string(got) + " expected_bytes=" + std::to_string(size));
       }
       throw std::runtime_error("mqtt socket read failed");
     }
     return got == size;
   }
 
-  bool writeAll(const uint8_t* data, std::size_t size) {
-    std::size_t sent = 0;
+  bool writeAll(const uint8_t* data, std::size_t size, std::size_t& sent) {
     while (running_.load() && sent < size) {
       const ssize_t n = ::send(socket_fd_, data + sent, size - sent, MSG_NOSIGNAL);
       if (n > 0) {
         sent += static_cast<std::size_t>(n);
         continue;
       }
-      if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        continue;
-      }
+      if (n < 0 && errno == EINTR) continue;
       return false;
     }
     return sent == size;
   }
 
   bool sendPacket(const std::vector<uint8_t>& packet) {
+    const auto started = MqttClock::now();
     std::lock_guard<std::mutex> lock(send_mutex_);
-    if (socket_fd_ < 0 || !connected_.load()) {
+    if (!connected_.load() || socket_fd_ < 0) {
       return false;
     }
-    return writeAll(packet.data(), packet.size());
+    std::size_t sent = 0;
+    if (writeAll(packet.data(), packet.size(), sent)) return true;
+    const int error = errno;
+    ROS_WARN_STREAM("MQTT socket write failed: frame_type=" << static_cast<int>(packet.front() >> 4)
+                    << " expected_bytes=" << packet.size() << " written_bytes=" << sent
+                    << " errno=" << error << " elapsed_ms=" << mqttElapsedMs(started));
+    // A partial write leaves the stream at an unknown packet boundary.
+    connected_.store(false);
+    ::shutdown(socket_fd_, SHUT_RDWR);
+    return false;
   }
 
   bool sendConnect() {
@@ -1029,7 +1050,8 @@ private:
     packet.insert(packet.end(), body.begin(), body.end());
     {
       std::lock_guard<std::mutex> lock(send_mutex_);
-      if (!writeAll(packet.data(), packet.size())) {
+      std::size_t sent = 0;
+      if (!writeAll(packet.data(), packet.size(), sent)) {
         return false;
       }
     }
@@ -1055,7 +1077,8 @@ private:
     return true;
   }
 
-  bool sendSubscribe(const std::string& topic) {
+  uint16_t sendSubscribe(const std::string& topic) {
+    if (next_packet_id_ == 0) next_packet_id_ = 1;
     const uint16_t packet_id = next_packet_id_++;
     std::vector<uint8_t> body;
     appendUint16(body, packet_id);
@@ -1066,11 +1089,8 @@ private:
     packet.push_back(0x82);
     appendRemainingLength(packet, body.size());
     packet.insert(packet.end(), body.begin(), body.end());
-    const bool ok = sendPacket(packet);
-    if (ok) {
-      ROS_INFO_STREAM("MQTT subscribed: topic=" << topic << " qos=" << qos_);
-    }
-    return ok;
+    if (!sendPacket(packet)) throw std::runtime_error("mqtt subscribe send failed");
+    return packet_id;
   }
 
   bool sendPing() {
@@ -1101,16 +1121,14 @@ private:
   }
 
   bool readPacket(uint8_t& header, std::vector<uint8_t>& body) {
-    if (!readExact(&header, 1)) {
+    if (!readExact(&header, 1, true)) {
       return false;
     }
     std::size_t multiplier = 1;
     std::size_t remaining = 0;
     uint8_t encoded = 0;
     do {
-      if (!readExact(&encoded, 1)) {
-        return false;
-      }
+      if (!readExact(&encoded, 1)) return false;
       remaining += (encoded & 127) * multiplier;
       multiplier *= 128;
       if (multiplier > 128 * 128 * 128) {
@@ -1149,6 +1167,10 @@ private:
     if (qos == 1) {
       sendPubAck(packet_id);
     }
+    if ((header & 0x01) != 0 && topic.find("/control/manual") != std::string::npos) {
+      ROS_WARN("Ignoring retained manual drive message after MQTT subscription");
+      return;
+    }
     if (on_message_) {
       on_message_(topic, payload);
     }
@@ -1164,7 +1186,12 @@ private:
   }
 
   void run() {
+    uint64_t connection_number = 0;
     while (running_.load()) {
+      auto last_frame = MqttClock::now();
+      auto last_publish = last_frame;
+      uint64_t received_frames = 0;
+      uint64_t received_publishes = 0;
       try {
         socket_fd_ = connectTcp();
         if (socket_fd_ < 0 || !sendConnect()) {
@@ -1172,37 +1199,73 @@ private:
           std::this_thread::sleep_for(std::chrono::seconds(3));
           continue;
         }
-        for (const auto& topic : sub_topics_) {
-          sendSubscribe(topic);
-        }
+        ++connection_number;
+        last_frame = last_publish = MqttClock::now();
+        std::set<uint16_t> pending_subscriptions;
+        for (const auto& topic : sub_topics_) pending_subscriptions.insert(sendSubscribe(topic));
         flushQueue();
         if (on_connected_) {
           on_connected_();
         }
 
-        auto last_ping = std::chrono::steady_clock::now();
+        const auto subscription_deadline = MqttClock::now() + std::chrono::seconds(10);
+        const auto ping_interval = std::chrono::seconds(keepalive_sec_ / 2);
+        auto last_ping = MqttClock::now();
+        bool awaiting_ping_reply = false;
         while (running_.load() && connected_.load()) {
           uint8_t header = 0;
           std::vector<uint8_t> body;
           if (readPacket(header, body)) {
+            ++received_frames;
+            last_frame = MqttClock::now();
             const uint8_t type = static_cast<uint8_t>(header >> 4);
             if (type == 3) {
+              ++received_publishes;
+              last_publish = last_frame;
               handlePublish(header, body);
+            } else if (type == 9) {
+              if (body.size() != 3 || body[2] > 1) {
+                throw std::runtime_error("mqtt command subscription rejected");
+              }
+              if (pending_subscriptions.erase(readUint16(body, 0)) && pending_subscriptions.empty()) {
+                ROS_INFO_STREAM("MQTT command subscriptions confirmed by broker: connection="
+                                << connection_number << " wall_ms=" << nowLogMilliseconds());
+              }
             } else if (type == 13) {
-              // PINGRESP
+              if (awaiting_ping_reply) {
+                ROS_INFO_STREAM("MQTT heartbeat rx: connection=" << connection_number
+                                << " rtt_ms=" << mqttElapsedMs(last_ping)
+                                << " wall_ms=" << nowLogMilliseconds());
+              }
+              awaiting_ping_reply = false;
             }
           }
-          const auto now = std::chrono::steady_clock::now();
-          if (std::chrono::duration_cast<std::chrono::seconds>(now - last_ping).count() >= keepalive_sec_ / 2) {
+          const auto now = MqttClock::now();
+          if (!pending_subscriptions.empty() && now >= subscription_deadline) {
+            throw std::runtime_error("mqtt command subscription acknowledgement timed out");
+          }
+          if (now - last_ping >= ping_interval) {
+            if (awaiting_ping_reply) throw std::runtime_error("mqtt ping response timed out");
             if (!sendPing()) {
               throw std::runtime_error("mqtt ping failed");
             }
+            awaiting_ping_reply = true;
             last_ping = now;
+            ROS_INFO_STREAM("MQTT heartbeat tx: connection=" << connection_number
+                            << " last_frame_age_ms=" << mqttElapsedMs(last_frame)
+                            << " publishes=" << received_publishes
+                            << " wall_ms=" << nowLogMilliseconds());
           }
         }
       } catch (const std::exception& exc) {
         if (running_.load()) {
-          ROS_WARN_STREAM("MQTT connection lost: " << exc.what());
+          ROS_WARN_STREAM("MQTT connection lost: " << exc.what()
+                          << " connection=" << connection_number
+                          << " received_frames=" << received_frames
+                          << " received_publishes=" << received_publishes
+                          << " last_frame_age_ms=" << mqttElapsedMs(last_frame)
+                          << " last_publish_age_ms=" << mqttElapsedMs(last_publish)
+                          << " wall_ms=" << nowLogMilliseconds());
         }
       }
       closeSocket();
@@ -1699,7 +1762,16 @@ void MqttBridge::publishEnvelope(const std::string& topic, const std::string& ra
   }
   appendTrafficLog("TX", topic, payload);
   if (direct_client_) {
-    direct_client_->publish(topic, payload);
+    const auto started = MqttClock::now();
+    const bool written = direct_client_->publish(topic, payload);
+    if (topic.find("/map/preview/reply") != std::string::npos ||
+        topic.find("/path/preview/reply") != std::string::npos) {
+      ROS_INFO_STREAM("MQTT preview socket tx: trace=" << mqttRequestTrace()
+                      << " outcome=" << (written ? "socket_written" : "queued_for_reconnect")
+                      << " qos=0 payload_bytes=" << payload.size()
+                      << " elapsed_ms=" << mqttElapsedMs(started)
+                      << " wall_ms=" << nowLogMilliseconds());
+    }
     return;
   }
   std_msgs::String msg;
@@ -1837,6 +1909,30 @@ bool MqttBridge::startMapLoadWorkflow(const std::string& project_id,
                                   "\"mapId\":\"" + escapeJson(map_id) +
                                   "\",\"sessionId\":\"" +
                                   escapeJson(status.localization_session_id) + "\""));
+  });
+  return true;
+}
+
+bool MqttBridge::startMappingModeWorkflow(bool start, const std::string& project_id,
+                                         const std::string& map_id, const std::string& floor_id,
+                                         const std::string& session) {
+  std::lock_guard<std::mutex> lock(project_transfer_mutex_);
+  if (project_transfer_running_) return false;
+  if (project_transfer_thread_.joinable()) project_transfer_thread_.join();
+  project_transfer_running_ = true;
+  project_transfer_thread_ = std::thread(
+      [this, start, project_id, map_id, floor_id, session, request_id = command_request_id]() {
+    command_request_id = request_id;
+    const bool ok = start ? scheduler_.startMappingSession(project_id, map_id, floor_id, session)
+                          : scheduler_.cancelMappingSession(session);
+    const auto topic = commandResponseTopic(dev_code_, start ? "radar/mode/mapping" : "radar/mode/idle");
+    const auto result = resultPayload(ok, start ? (ok ? "ok" : "radar_mapping_topic_not_connected")
+                                               : (ok ? "mapping_cancelled" : "mapping_session_not_active"));
+    {
+      std::lock_guard<std::mutex> finished_lock(project_transfer_mutex_);
+      project_transfer_running_ = false;
+    }
+    publishEnvelope(topic, result);
   });
   return true;
 }
@@ -2211,16 +2307,22 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
         payload,
         "maxSpeedMps",
         jsonNumberField(payload, "speed", std::numeric_limits<double>::quiet_NaN()));
-    const bool accepted = scheduler_.applyManualDrive(jsonNumberField(payload, "remoteX"),
-                                                       jsonNumberField(payload, "remoteY"),
-                                                       jsonNumberField(payload, "speedRatio", 1.0),
-                                                       max_speed_mps);
+    const double remote_x = jsonNumberField(payload, "remoteX");
+    const double remote_y = jsonNumberField(payload, "remoteY");
+    const double speed_ratio = jsonNumberField(payload, "speedRatio", 1.0);
+    const bool accepted = scheduler_.applyManualDrive(remote_x, remote_y, speed_ratio, max_speed_mps);
+    ROS_INFO_STREAM_THROTTLE(1, "MQTT manual dispatch: accepted=" << accepted
+                             << " nonzero=" << (remote_x != 0.0 || remote_y != 0.0)
+                             << " payload_bytes=" << payload.size()
+                             << " wall_ms=" << nowLogMilliseconds());
     publishEnvelope(commandResponseTopic(dev_code_, "control/manual"),
                     resultPayload(accepted,
                                   accepted ? "ok" :
                                       (scheduler_.emergencyStopActive()
                                            ? "emergency stop is active"
-                                           : "manual control mode is required")));
+                                           : (scheduler_.controlMode() != 1
+                                                  ? "manual control mode is required"
+                                                  : "radar operation in progress"))));
     return;
   }
 
@@ -3310,20 +3412,28 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
 
   if (topic.find("/radar/mode/mapping") != std::string::npos) {
     const std::string session = jsonStringField(payload, "sessionId");
-    const bool ok = session.empty() ? scheduler_.enterRadarMappingMode()
-        : scheduler_.startMappingSession(jsonStringField(payload, "projectId"),
-                                         jsonStringField(payload, "mapId"),
-                                         jsonStringField(payload, "floorId"), session);
-    ROS_INFO_STREAM("MQTT radar mapping mode: success=" << (ok ? "true" : "false"));
-    publishEnvelope(commandResponseTopic(dev_code_, "radar/mode/mapping"),
-                    resultPayload(ok, ok ? "ok" : "radar_mapping_topic_not_connected"));
+    if (!session.empty()) {
+      if (!startMappingModeWorkflow(true, jsonStringField(payload, "projectId"),
+                                    jsonStringField(payload, "mapId"),
+                                    jsonStringField(payload, "floorId"), session)) {
+        publishEnvelope(commandResponseTopic(dev_code_, "radar/mode/mapping"),
+                        resultPayload(false, "radar_operation_in_progress"));
+      }
+    } else {
+      const bool ok = scheduler_.enterRadarMappingMode();
+      publishEnvelope(commandResponseTopic(dev_code_, "radar/mode/mapping"),
+                      resultPayload(ok, ok ? "ok" : "radar_mapping_topic_not_connected"));
+    }
     return;
   }
 
   if (topic.find("/radar/mode/idle") != std::string::npos) {
-    const bool ok = scheduler_.cancelMappingSession(jsonStringField(payload, "sessionId"));
-    publishEnvelope(commandResponseTopic(dev_code_, "radar/mode/idle"),
-                    resultPayload(ok, ok ? "mapping_cancelled" : "mapping_session_not_active"));
+    const std::string session = jsonStringField(payload, "sessionId");
+    if (session.empty() || !startMappingModeWorkflow(false, "", "", "", session)) {
+      publishEnvelope(commandResponseTopic(dev_code_, "radar/mode/idle"),
+                      resultPayload(false, session.empty() ? "mapping_session_not_active"
+                                                           : "radar_operation_in_progress"));
+    }
     return;
   }
 
@@ -3381,6 +3491,7 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
   }
 
   if (topic.find("/map/preview") != std::string::npos || topic.find("/path/preview") != std::string::npos) {
+    const auto started = MqttClock::now();
     const std::string project_id = jsonStringField(payload, "projectId");
     const std::string requested_map_id = jsonStringField(payload, "mapId");
     const std::string requested_task_id = jsonStringField(payload, "taskId");
@@ -3411,8 +3522,10 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
     }
     const std::string mapping_session = jsonStringField(payload, "sessionId");
     nav_msgs::OccupancyGrid current_map;
+    const auto render_started = MqttClock::now();
     const bool ok = context_ok && scheduler_.renderPreview(preview, mapping_session, format, max_edge,
         include_overlay, current_map, image, width, height);
+    const auto render_ms = mqttElapsedMs(render_started);
     const bool has_map = current_map.info.width > 0 && current_map.info.height > 0;
     const std::string response_map_id = preview.map_id;
     const std::string image_base64 = ok ? base64Encode(image) : "";
@@ -3464,13 +3577,16 @@ void MqttBridge::handleCommand(const std::string& topic, const std::string& payl
           << "\"imageBytes\":" << image.size() << ","
           << "\"imageEncoding\":\"base64\","
           << "\"imageBase64\":\"" << image_base64 << "\"";
-    ROS_INFO_STREAM_THROTTLE(30, "MQTT preview response prepared: type=" << (is_path ? "path" : "map")
+    ROS_INFO_STREAM("MQTT preview response prepared: trace=" << mqttRequestTrace()
+                    << " type=" << (is_path ? "path" : "map")
                     << " success=" << (ok ? "true" : "false")
-                    << " format=" << format
+                    << " live=" << (response_map_id == "LIVE_MAP")
                     << " size=" << width << "x" << height
                     << " image_bytes=" << image.size()
                     << " base64_bytes=" << image_base64.size()
-                    << " include_overlay=" << (include_overlay ? "true" : "false"));
+                    << " render_ms=" << render_ms
+                    << " prepare_ms=" << mqttElapsedMs(started)
+                    << " wall_ms=" << nowLogMilliseconds());
     publishEnvelope(commandResponseTopic(dev_code_, is_path ? "path/preview" : "map/preview"),
                     resultPayload(ok, ok ? "preview_ready" : (has_map ? "preview_failed" : "map_not_ready"),
                                   extra.str()));

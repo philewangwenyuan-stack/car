@@ -28,6 +28,44 @@ namespace tile_scheduler_cpp {
 using namespace scheduler_node_helpers;
 
 namespace {
+void includeVehicleInLivePreview(nav_msgs::OccupancyGrid& grid, const RobotStatus& robot) {
+  const auto& info = grid.info;
+  if (!robot.has_pose || robot.pose_frame_id != grid.header.frame_id ||
+      !std::isfinite(robot.pose.x) || !std::isfinite(robot.pose.y) ||
+      grid.info.resolution <= 0.0 || info.width == 0 || info.height == 0 ||
+      grid.data.size() != static_cast<std::size_t>(info.width) * info.height) return;
+
+  // Live grids have a north-aligned origin. Leave room for the vehicle even
+  // when the front-facing sensor has yet to observe the ground behind it.
+  constexpr double vehicle_radius_m = 1.8;
+  constexpr int max_padding_cells = 256;
+  const double col = (robot.pose.x - info.origin.position.x) / info.resolution;
+  const double row = (robot.pose.y - info.origin.position.y) / info.resolution;
+  const double radius = vehicle_radius_m / info.resolution;
+  const double left = std::max(0.0, std::ceil(radius - col));
+  const double bottom = std::max(0.0, std::ceil(radius - row));
+  const double right = std::max(0.0, std::ceil(col + radius - info.width));
+  const double top = std::max(0.0, std::ceil(row + radius - info.height));
+  const double padding = left + bottom + right + top;
+  if (!std::isfinite(col) || !std::isfinite(row) || !std::isfinite(padding) ||
+      padding <= 0.0 || padding > max_padding_cells) return;
+
+  const auto new_width = info.width + static_cast<uint32_t>(left + right);
+  const auto new_height = info.height + static_cast<uint32_t>(bottom + top);
+  std::vector<int8_t> padded(static_cast<std::size_t>(new_width) * new_height, -1);
+  for (uint32_t y = 0; y < info.height; ++y) {
+    const auto input = static_cast<std::size_t>(y) * info.width;
+    const auto output = (y + static_cast<std::size_t>(bottom)) * new_width +
+                        static_cast<std::size_t>(left);
+    std::copy_n(grid.data.begin() + input, info.width, padded.begin() + output);
+  }
+  grid.info.origin.position.x -= left * info.resolution;
+  grid.info.origin.position.y -= bottom * info.resolution;
+  grid.info.width = new_width;
+  grid.info.height = new_height;
+  grid.data = std::move(padded);
+}
+
 std::string localizationVersion(const std::string& directory, const std::string& map_name) {
   const std::string files[] = {
       "/loc_" + map_name + ".pcd",
@@ -87,6 +125,7 @@ bool SchedulerNode::saveMap(const std::string& project_id,
                   status.mapping_project_id != project_id || status.mapping_map_id != map_id ||
                   status.mapping_floor_id != floor_id)) return false;
   if (!managed && !status.mapping_session_id.empty()) return false;
+  if (managed) chassis_.stopMotion();
 
   const auto project_folder = safeProjectPathSegment(project_id);
   const auto map_folder = safeProjectPathSegment(map_id);
@@ -525,7 +564,7 @@ bool SchedulerNode::startMappingSession(const std::string& project_id,
         previous.mapping_floor_id == floor_id;
   }
   chassis_.stopMotion();
-  chassis_.setTaskEnabled(false);
+  publishNavigationControlMode(1, "start_mapping");
   publishNavigationStop(3, "start_mapping");
   invalidateNavigationMap();
   lio_bridge_.mappingSession(project_id, map_id, floor_id, session);
@@ -543,6 +582,7 @@ bool SchedulerNode::cancelMappingSession(const std::string& session) {
   std::lock_guard<std::mutex> lock(radar_lifecycle_mutex_);
   const auto status = lio_bridge_.latestStatus();
   if (session.empty() || status.mapping_session_id != session) return false;
+  chassis_.stopMotion();
   if (!radar_.enterIdleMode()) return false;
   lio_bridge_.mappingSession("", "", "", "");
   return clearLiveMapCache(status.mapping_project_id, false);
@@ -603,6 +643,12 @@ bool SchedulerNode::renderPreview(const PlannedPath& path, const std::string& se
   if (path.project_id.empty()) return false;
   if (path.map_id == "LIVE_MAP") {
     if (!lio_bridge_.latestMap(grid, path.project_id, session)) return false;
+    if (!session.empty()) {
+      const auto pose = lio_bridge_.latestStatus();
+      if (pose.mapping_session_id == session && pose.mapping_project_id == path.project_id) {
+        includeVehicleInLivePreview(grid, pose);
+      }
+    }
   } else if (!session.empty() || !map_service_.readSavedGrid(path.project_id, path.map_id, grid)) {
     return false;
   }

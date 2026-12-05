@@ -13,16 +13,18 @@ p = argparse.ArgumentParser()
 p.add_argument('stage', nargs='?', default='app', choices=['app', 'mapping', 'navigation'],
                help='default app: wait for APP mapping/localization commands')
 p.add_argument('--map-name', default='map')
-add_scene_arguments(p, 'two_floor')
+add_scene_arguments(p, None)
 p.add_argument('--headless', action='store_true')
 p.add_argument('--lidar-backend', choices=['gpu_ray', 'cpu'], default='gpu_ray',
-               help='use cpu when the Gazebo server has no hardware OpenGL display')
+               help='GPU by default (requires Gazebo OpenGL); select cpu for display-free headless use')
 p.add_argument('--offline', action='store_true', help='ROS test transport instead of MQTT')
 p.add_argument('--mpc-solver', choices=['acados', 'ipopt'], default='acados',
                help='MPC solver (default: acados)')
 p.add_argument('--scheduler-config', default=str(SIMULATION / 'config/local_scheduler.yaml'))
 p.add_argument('--dry-run', action='store_true')
 a = p.parse_args()
+if a.scene is None:
+    a.scene = 'hnlbzf' if a.stage == 'app' and not a.offline else 'two_floor'
 if not re.fullmatch(r'[A-Za-z0-9_-]+', a.map_name):
     p.error('map name must contain only letters, digits, underscore or hyphen')
 spawn_floor = resolve_spawn_floor(p, a)
@@ -41,6 +43,12 @@ env = os.environ.copy()
 env.update(ROS_MASTER_URI='http://127.0.0.1:11311', ROS_IP='127.0.0.1',
            GAZEBO_MASTER_URI='http://127.0.0.1:11345', GAZEBO_MODEL_DATABASE_URI='')
 env.pop('ROS_HOSTNAME', None)
+if (a.lidar_backend == 'gpu_ray' and 'TRANSCAR_GAZEBO_SERVER_DISPLAY' not in env
+        and Path('/mnt/wslg/.X11-unix/X0').is_socket()):
+    # Gazebo renders the GPU sensor on WSLg even if this shell uses SSH X11 forwarding.
+    env['TRANSCAR_GAZEBO_SERVER_DISPLAY'] = ':0'
+    env.setdefault('TRANSCAR_GAZEBO_SERVER_XAUTHORITY', '/dev/null')
+    env.setdefault('TRANSCAR_GAZEBO_SERVER_LIBGL_ALWAYS_INDIRECT', '0')
 command = ['roslaunch', 'transcar_sim', 'local.launch',
            'scene:='+a.scene, 'spawn_floor:='+str(spawn_floor),
            'lidar_backend:='+a.lidar_backend,

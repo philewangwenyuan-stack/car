@@ -29,9 +29,7 @@
     </gui>
     <include>
       <uri>model://hnlbzf_elevator</uri>
-      <!-- The mesh has an offset mast. Place its center at (-11.8, -5.0) m
-           on the west facade, with a clockwise quarter turn viewed from above. -->
-      <pose>-8.70001 -9.29900 0 0 0 -1.5707963267948966</pose>
+      <pose>-11.349000631897901 -3.099990416880569 -9.0 0 0 -1.5707963267948966</pose>
     </include>
   </world>
 </sdf>

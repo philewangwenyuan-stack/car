@@ -44,16 +44,20 @@ class TranscarVehicle : public ModelPlugin {
     left=m->GetJoint("rear_left_joint"); right=m->GetJoint("rear_right_joint"); steer=m->GetJoint("steering_joint");
     front=m->GetJoint("front_roll_joint");
     if (!left || !right || !front || !steer) {gzerr << "Missing vehicle joints\n"; return;}
+    const double min_steering = steer->LowerLimit(0);
+    const double max_steering = steer->UpperLimit(0);
     const bool cpuLidar = settings->Get<bool>("cpu_lidar", true).first;
     if (cpuLidar) {
       ray=boost::dynamic_pointer_cast<physics::RayShape>(m->GetWorld()->Physics()->CreateShape("ray",physics::CollisionPtr()));
       if (ray) lidar=nh->advertise<livox_ros_driver2::CustomMsg>("/livox/lidar",5);
       else gzerr << "CPU lidar requires a physics ray shape\n";
     }
-    cmd=nh->subscribe<geometry_msgs::Twist>("/sim/actuator_command",1,[this](const geometry_msgs::Twist::ConstPtr& msg){
+    cmd=nh->subscribe<geometry_msgs::Twist>("/sim/actuator_command",1,[this, min_steering, max_steering](const geometry_msgs::Twist::ConstPtr& msg){
       std::lock_guard<std::mutex> guard(mutex);
       if (!std::isfinite(msg->linear.x)||!std::isfinite(msg->angular.z)) {v=delta=0;return;}
-      v=std::max(-3.,std::min(3.,msg->linear.x)); delta=std::max(-.8,std::min(.8,msg->angular.z)); received=ros::WallTime::now();
+      v=std::max(-3.,std::min(3.,msg->linear.x));
+      delta=std::max(min_steering,std::min(max_steering,msg->angular.z));
+      received=ros::WallTime::now();
     });
     joints=nh->advertise<sensor_msgs::JointState>("/sim/joint_states",5);
     imu=nh->advertise<sensor_msgs::Imu>("/livox/imu",100);
@@ -79,6 +83,7 @@ class TranscarVehicle : public ModelPlugin {
       parking_brake = park;
     }
     if (!park) {
+      // Only the rear wheels receive drive torque. The front wheel free-rolls.
       left->SetForce(0,std::max(-200.,std::min(200.,40*((speed-yaw*track/2)/radius-left->GetVelocity(0)))));
       right->SetForce(0,std::max(-200.,std::min(200.,40*((speed+yaw*track/2)/radius-right->GetVelocity(0)))));
     }

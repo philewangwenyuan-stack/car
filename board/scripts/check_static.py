@@ -13,6 +13,24 @@ v=yaml.safe_load((SIMULATION / 'config/vehicle.yaml').read_text(encoding="utf-8"
 assert (v['wheelbase'], v['rear_track'], v['wheel_radius']) == (1.2, .8, .25)
 assert (round(v['wheelbase'] + v['front_overhang'], 6), v['rear_overhang'], v['body_width']) == (1.57, .65, 1.11)
 
+for model_name in ('vehicle.sdf', 'vehicle_gpu.sdf'):
+    model = ET.parse(SIMULATION / 'models' / model_name).find('model')
+    for wheel, x, y in (('rear_left', 0, v['rear_track'] / 2),
+                        ('rear_right', 0, -v['rear_track'] / 2),
+                        ('front', v['wheelbase'], 0)):
+        link = model.find(f"link[@name='{wheel}']")
+        assert list(map(float, link.findtext('pose').split()[:3])) == [x, y, v['wheel_radius']]
+        tire = link.find('collision/geometry/cylinder')
+        assert float(tire.findtext('radius')) == v['wheel_radius']
+        assert float(tire.findtext('length')) == v['tire_width']
+    assert model.findtext("joint[@name='rear_left_joint']/parent") == 'body'
+    assert model.findtext("joint[@name='rear_right_joint']/parent") == 'body'
+    assert model.findtext("joint[@name='front_roll_joint']/parent") == 'knuckle'
+    steer = model.find("joint[@name='steering_joint']")
+    assert steer.findtext('child') == 'knuckle' and steer.findtext('axis/xyz') == '0 0 1'
+    assert float(steer.findtext('axis/limit/upper')) == v['max_steering']
+    assert float(steer.findtext('axis/limit/lower')) == -v['max_steering']
+
 def read_yaml(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
@@ -36,8 +54,11 @@ assert real_launch.find("./arg[@name='mpc_solver']").get('default') == 'acados'
 for name in ('local.launch', 'runtime.launch'):
     sim_launch = ET.parse(SIMULATION / 'launch' / name)
     assert sim_launch.find("./arg[@name='mpc_solver']").get('default') == 'acados'
+    assert sim_launch.find("./arg[@name='lidar_backend']").get('default') == 'cpu'
     assert any(arg.get('value') == '$(arg mpc_solver)'
                for arg in sim_launch.findall(".//include/arg[@name='mpc_solver']"))
+gazebo = sim_launch.find(".//include[@file='$(find gazebo_ros)/launch/empty_world.launch']")
+assert gazebo.find("./arg[@name='server_required']").get('value') == 'true'
 assert real_launch.find("./arg[@name='carlike_maneuvers']").get('default') == 'true'
 assert float(real_launch.find("./arg[@name='wheel_radius']").get('default')) == v['wheel_radius']
 real_planner = real_launch.find("./group/include[@unless]/arg[@name='wheel_feedback_topic']")

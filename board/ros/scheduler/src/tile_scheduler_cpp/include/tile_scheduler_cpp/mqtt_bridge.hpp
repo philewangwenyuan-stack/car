@@ -56,6 +56,9 @@ private:
                             bool publish_final_reply = false);
   bool startMapLoadWorkflow(const std::string& project_id, const std::string& map_id,
                             const std::string& session);
+  bool startMappingModeWorkflow(bool start, const std::string& project_id,
+                                const std::string& map_id, const std::string& floor_id,
+                                const std::string& session);
   bool startMapSaveWorkflow(const std::string& project_id,
                             const std::string& map_id,
                             const std::string& map_name,

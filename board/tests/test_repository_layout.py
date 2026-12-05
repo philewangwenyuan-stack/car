@@ -73,18 +73,24 @@ class RepositoryLayoutTests(unittest.TestCase):
                             launch)
 
     def test_local_sim_dry_run_resolves_moved_configuration_and_maps(self):
-        command = [sys.executable, str(ROOT / "scripts/local_sim.py"),
-                   "--dry-run", "--offline", "--scene", "two_floor"]
+        dry_run = [sys.executable, str(ROOT / "scripts/local_sim.py"), "--dry-run"]
+        command = dry_run + ["--offline", "--scene", "two_floor"]
         output = subprocess.check_output(command, cwd=ROOT / "ros", text=True)
         configuration = ROOT / "ros/simulation/src/transcar_sim/config/local_scheduler.yaml"
         lio = ROOT / "ros/navigation/src/3dLocAndMap/Super-LIO/src/super_lio"
         relative = re.search(r"map_relative_dir:=(\S+)", output)[1]
         self.assertIn(f"scheduler_config:={configuration}", output)
         self.assertIn("mpc_solver:=acados", output)
-        comparison = subprocess.check_output(command + ["--mpc-solver", "ipopt"], cwd=ROOT / "ros", text=True)
+        self.assertIn("lidar_backend:=gpu_ray", output)
+        comparison = subprocess.check_output(command + ["--mpc-solver", "ipopt", "--lidar-backend", "cpu"],
+                                             cwd=ROOT / "ros", text=True)
         self.assertIn("mpc_solver:=ipopt", comparison)
+        self.assertIn("lidar_backend:=cpu", comparison)
         self.assertTrue(configuration.is_file())
         self.assertEqual((lio / relative).resolve(), ROOT / "maps/two_floor")
+        default_online = subprocess.check_output(dry_run, cwd=ROOT / "ros", text=True)
+        self.assertIn("scene:=hnlbzf spawn_floor:=3", default_online)
+        self.assertIn("offline:=false", default_online)
 
     def test_real_launch_uses_super_lio_tf_and_disables_wheel_fusion_by_default(self):
         launches = SCHEDULER / "tile_scheduler_cpp/launch"

@@ -8,7 +8,7 @@
 # 构建版本
 versionCode = "1"
 # 版本号
-versionName = "0.0.9"
+versionName = "0.1.13"
 # 包名
 namespace = "com.sinelynx.bricktransporter"
 

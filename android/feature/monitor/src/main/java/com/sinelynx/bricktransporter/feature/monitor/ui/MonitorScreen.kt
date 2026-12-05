@@ -1198,7 +1198,6 @@ internal fun ZoomableMapPanel(
                     geo = mapGeo,
                     mapImageSize = mapImagePayload?.let { it.sourceWidth to it.sourceHeight },
                     bitmapSize = mapBitmap?.let { it.width to it.height },
-                    markerSize = 30.dp,
                     viewportScale = mapZoom,
                     viewportOffset = mapPan
                 )

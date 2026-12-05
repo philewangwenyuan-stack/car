@@ -6,6 +6,7 @@ import yaml
 root = Path(__file__).resolve().parents[1]
 v = yaml.safe_load((root/'config/vehicle.yaml').read_text())['vehicle']
 L,T,R = v['wheelbase'],v['rear_track'],v['wheel_radius']
+tire_width = v['tire_width']
 front,rear,width = round(L + v['front_overhang'], 6),v['rear_overhang'],v['body_width']
 def link(name, xyz, mass, shape, inertia):
     return f'''<link name="{name}"><pose>{xyz} 0 0 0</pose><inertial><mass>{mass}</mass><inertia><ixx>{inertia}</ixx><iyy>{inertia}</iyy><izz>{inertia}</izz></inertia></inertial><collision name="collision"><geometry>{shape}</geometry><surface><friction><ode><mu>1</mu><mu2>1</mu2></ode></friction></surface></collision><visual name="visual"><geometry>{shape}</geometry></visual></link>'''
@@ -22,21 +23,29 @@ markers=visual('lidar_front',v['lidar_x'],0,v['lidar_z'],'<cylinder><radius>.045
 markers+=visual('nose',front-.06,0,body_cz+v['body_height']/2+.01,
                '<box><size>.05 .9 .02</size></box>','0.1 0.9 0.2')
 markers+=visual('tail',-rear,0,body_cz,'<box><size>.025 .9 .12</size></box>','0.9 0.1 0.1')
+markers+=visual('rear_axle',0,0,R,f'<box><size>.08 {T} .08</size></box>','0.16 0.19 0.21')
 for name,x,y,length,yaw in [('forward_shaft',.6,0,.6,0),('forward_left',.83,.105,.3,-.785398),('forward_right',.83,-.105,.3,.785398)]:
     markers+=visual(name,x,y,R+v['body_height']+.015,f'<box><size>{length} .055 .025</size></box>','0.1 0.9 0.2',yaw)
 body=body.replace('</link>',markers+'</link>')
 # Model frame is at the rear axle ground projection; body pose is not model origin.
 wheels=''
 for name,x,y in [('rear_left',0,T/2),('rear_right',0,-T/2),('front',L,0)]:
-    # cylinder local z rotated onto vehicle y; radius is measured, width provisional .12m
-    wheels+=f'''<link name="{name}"><pose>{x} {y} {R} 1.57079632679 0 0</pose><inertial><mass>5</mass><inertia><ixx>.1</ixx><iyy>.1</iyy><izz>.1</izz></inertia></inertial><collision name="wheel"><geometry><cylinder><radius>{R}</radius><length>.12</length></cylinder></geometry><surface><friction><ode><mu>1</mu><mu2>1</mu2></ode></friction></surface></collision><visual name="wheel"><geometry><cylinder><radius>{R}</radius><length>.12</length></cylinder></geometry></visual></link>'''
-    color='1 .45 0' if name=='front' else '.08 .08 .08'
-    wheels=wheels.replace('</geometry></visual></link>',f'</geometry><material><ambient>{color} 1</ambient><diffuse>{color} 1</diffuse></material></visual></link>')
+    # Cylinder local Z is along the wheel's rolling axis.
+    tire=f'<cylinder><radius>{R}</radius><length>{tire_width}</length></cylinder>'
+    hub_color='1 .45 0' if name=='front' else '.34 .39 .45'
+    wheels+=f'''<link name="{name}"><pose>{x} {y} {R} 1.57079632679 0 0</pose>
+<inertial><mass>5</mass><inertia><ixx>.1</ixx><iyy>.1</iyy><izz>.1</izz></inertia></inertial>
+<collision name="wheel"><geometry>{tire}</geometry><surface><friction><ode><mu>1</mu><mu2>1</mu2></ode></friction></surface></collision>
+<visual name="tire"><geometry>{tire}</geometry><material><ambient>.08 .08 .08 1</ambient><diffuse>.08 .08 .08 1</diffuse></material></visual>
+<visual name="hub"><geometry><cylinder><radius>{R * .48}</radius><length>{tire_width + .012}</length></cylinder></geometry><material><ambient>{hub_color} 1</ambient><diffuse>{hub_color} 1</diffuse></material></visual>
+</link>'''
     parent='knuckle' if name=='front' else 'body' 
     jointname='front_roll_joint' if name=='front' else name+'_joint'
     axis = '<xyz>0 0 -1</xyz>' if name=='front' else '<xyz expressed_in="__model__">0 1 0</xyz>'
     wheels+=f'<joint name="{jointname}" type="revolute"><parent>{parent}</parent><child>{name}</child><axis>{axis}<limit><lower>-1e16</lower><upper>1e16</upper><effort>200</effort><velocity>30</velocity></limit><dynamics><damping>.1</damping></dynamics></axis></joint>'
-knuckle=f'''<link name="knuckle"><pose>{L} 0 {R} 0 0 0</pose><inertial><mass>1</mass><inertia><ixx>.01</ixx><iyy>.01</iyy><izz>.01</izz></inertia></inertial></link><joint name="steering_joint" type="revolute"><parent>body</parent><child>knuckle</child><axis><xyz>0 0 1</xyz><limit><lower>-{v['max_steering']}</lower><upper>{v['max_steering']}</upper><effort>150</effort><velocity>1</velocity></limit></axis></joint>'''
+knuckle=f'''<link name="knuckle"><pose>{L} 0 {R} 0 0 0</pose><inertial><mass>1</mass><inertia><ixx>.01</ixx><iyy>.01</iyy><izz>.01</izz></inertia></inertial>
+<visual name="steering_pivot"><pose>0 0 {R} 0 0 0</pose><geometry><cylinder><radius>.055</radius><length>.14</length></cylinder></geometry><material><ambient>1 .45 0 1</ambient><diffuse>1 .45 0 1</diffuse></material></visual>
+</link><joint name="steering_joint" type="revolute"><parent>body</parent><child>knuckle</child><axis><xyz>0 0 1</xyz><limit><lower>-{v['max_steering']}</lower><upper>{v['max_steering']}</upper><effort>150</effort><velocity>1</velocity></limit></axis></joint>'''
 def write_vehicle(filename, chassis, vehicle_plugin_settings=''):
     (root/'models'/filename).write_text(
         f'<sdf version="1.7"><model name="transcar">{chassis}{knuckle}{wheels}'

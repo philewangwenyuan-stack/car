@@ -287,6 +287,11 @@ bool SchedulerNode::setControlMode(int mode, const std::string& reason) {
     return false;
   }
 
+  std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
+  if (!radar_lock || (mode == 0 && !lio_bridge_.latestStatus().mapping_session_id.empty())) {
+    ROS_WARN("Control mode change rejected during radar transition or mapping");
+    return false;
+  }
   if (mode == 1) {
     if (task_manager_.state() == SchedulerState::Running) {
       return pauseTask(reason.empty() ? "manual_mode_selected" : reason);
@@ -308,6 +313,8 @@ bool SchedulerNode::applyManualDrive(double remote_x,
                                      double remote_y,
                                      double speed_ratio,
                                      double max_speed_mps) {
+  std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
+  if (!radar_lock) return false;
   if (emergency_stop_active_.load()) {
     chassis_.stopMotion();
     ROS_WARN_STREAM("Manual drive rejected: emergency_stop_active=true"
@@ -330,8 +337,9 @@ bool SchedulerNode::applyManualDrive(double remote_x,
                   << " remote_y=" << remote_y
                   << " speed_ratio=" << speed_ratio
                   << " max_speed_mps=" << max_speed_mps);
-  publishNavigationStop(0, "manual_drive");
-  chassis_.setTaskEnabled(false);
+  if (lio_bridge_.latestStatus().mapping_session_id.empty()) {
+    publishNavigationStop(0, "manual_drive");
+  }
   chassis_.publishManualDrive(remote_x, remote_y, speed_ratio, max_speed_mps);
   return true;
 }

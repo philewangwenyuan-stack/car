@@ -28,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sinelynx.bricktransporter.feature.common.component.DeviceStatusBar
-import com.sinelynx.bricktransporter.feature.common.component.EmergencyStopButton
+import com.sinelynx.bricktransporter.feature.common.component.EmergencyStopTopBar
 
 private val editorSteps = listOf("编辑地图", "区域设置", "保存地图")
 
@@ -40,50 +40,44 @@ fun CreateMapWizardTopBar(
     steps: List<String> = editorSteps,
     showStepNumbers: Boolean = true,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            modifier = Modifier
-                .height(42.dp)
-                .shadow(2.dp, RoundedCornerShape(1000.dp))
-                .clip(RoundedCornerShape(1000.dp))
-                .background(Color(0xFFE5EAF1))
-                .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(1000.dp))
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (showStepNumbers) {
-                Box(
-                    modifier = Modifier.size(24.dp).background(Color(0xFF00A0E9), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = currentStep.coerceIn(1, steps.size).toString(),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+    EmergencyStopTopBar(
+        onEmergencyStopClick = onEmergencyStopClick,
+        modifier = modifier,
+        endContent = { DeviceStatusBar() },
+        startContent = {
+            Row(
+                modifier = Modifier
+                    .height(42.dp)
+                    .shadow(2.dp, RoundedCornerShape(1000.dp))
+                    .clip(RoundedCornerShape(1000.dp))
+                    .background(Color(0xFFE5EAF1))
+                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(1000.dp))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showStepNumbers) {
+                    Box(
+                        modifier = Modifier.size(24.dp).background(Color(0xFF00A0E9), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = currentStep.coerceIn(1, steps.size).toString(),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    steps.forEachIndexed { index, label ->
+                        if (index > 0) WizardStepText(">", active = index < currentStep)
+                        WizardStepText(text = "${index + 1}.$label", active = index < currentStep)
+                    }
+                } else {
+                    WizardStepText(text = steps.singleOrNull().orEmpty(), active = true)
                 }
-                steps.forEachIndexed { index, label ->
-                    if (index > 0) WizardStepText(">", active = index < currentStep)
-                    WizardStepText(text = "${index + 1}.$label", active = index < currentStep)
-                }
-            } else {
-                WizardStepText(text = steps.singleOrNull().orEmpty(), active = true)
             }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            EmergencyStopButton(onClick = onEmergencyStopClick)
-            DeviceStatusBar()
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -107,6 +101,8 @@ fun CreateMapWizardBottomBar(
     modifier: Modifier = Modifier,
     centerContent: (@Composable RowScope.() -> Unit)? = null,
     cancelText: String = "取消",
+    cancelEnabled: Boolean = true,
+    cancelLoading: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -118,7 +114,8 @@ fun CreateMapWizardBottomBar(
             leading = "✕",
             background = Color(0xFFD82B2A),
             contentColor = Color.White,
-            enabled = !isLoading,
+            enabled = cancelEnabled && !isLoading && !cancelLoading,
+            isLoading = cancelLoading,
             onClick = onCancelClick
         )
         centerContent?.invoke(this)

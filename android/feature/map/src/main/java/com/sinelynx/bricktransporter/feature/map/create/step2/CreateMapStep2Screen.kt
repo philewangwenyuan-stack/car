@@ -57,14 +57,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sinelynx.bricktransporter.core.model.state.DevicePosePayload
-import com.sinelynx.bricktransporter.feature.map.ui.RobotPoseIcon
+import com.sinelynx.bricktransporter.feature.map.ui.RasterMapRobotFootprint
 import com.sinelynx.bricktransporter.feature.common.component.ConfirmOverlayDialog
 import com.sinelynx.bricktransporter.feature.map.R
 import com.sinelynx.bricktransporter.feature.map.create.component.CreateMapWizardBottomBar
 import com.sinelynx.bricktransporter.feature.map.create.component.CreateMapWizardTopBar
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRaster
-import com.sinelynx.bricktransporter.feature.map.create.model.MapWorldPoint
-import com.sinelynx.bricktransporter.feature.map.create.model.MapCoordinateTransformer
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -463,31 +461,8 @@ private fun CreateMapEditingCanvas(
 
         }
 
-        // 绘制机器人最新位置指示器，使用 ic_robot 图标
-        if (bitmap != null && canvasSize.width > 0 && canvasSize.height > 0) {
-            robotPose?.let { pose ->
-                val fit = fitTransform(
-                    Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
-                    raster.width,
-                    raster.height,
-                    zoom,
-                    pan
-                )
-                val center = worldToScreen(
-                    MapWorldPoint(pose.x, pose.y),
-                    raster,
-                    raster.width,
-                    raster.height,
-                    fit
-                )
-                if (center != null) {
-                    RobotPoseIcon(
-                        center = center,
-                        headingDeg = pose.headingDeg,
-                        markerSize = 40.dp
-                    )
-                }
-            }
+        if (bitmap != null) {
+            RasterMapRobotFootprint(robotPose, raster, raster.width to raster.height, zoom, pan)
         }
         
         // 5. 单独以 Compose 浮层组件的形式绘制当前活动选框的边缘把手，以便更精准、独立地处理高频滑动拖拽事件
@@ -735,19 +710,6 @@ private fun clampMapPan(
 /**
  * 转换物理世界坐标系（米）点到当前屏幕视口像素坐标系位置。
  */
-private fun worldToScreen(
-    world: MapWorldPoint,
-    raster: CreateMapRaster,
-    bitmapWidth: Int,
-    bitmapHeight: Int,
-    fit: MapFitTransform
-): Offset? {
-    val edit = runCatching { MapCoordinateTransformer(raster).worldToEdit(world) }.getOrNull() ?: return null
-    val bitmapX = edit.x * bitmapWidth / raster.width
-    val bitmapY = edit.y * bitmapHeight / raster.height
-    return fit.offset + Offset(bitmapX * fit.scale, bitmapY * fit.scale)
-}
-
 private const val DESIGN_WIDTH_DP = 960f
 private const val DESIGN_HEIGHT_DP = 600f
 private const val MIN_MAP_ZOOM = 0.5f

@@ -56,7 +56,8 @@ fun VirtualDirectionPad(
     size: Dp = 220.dp,
     onCommandStart: (DirectionCommand) -> Unit = {},
     onCommandEnd: (DirectionCommand) -> Unit = {},
-    onPositionChanged: (JoystickPosition) -> Unit = {}
+    onPositionChanged: (JoystickPosition) -> Unit = {},
+    allowBoundaryLock: Boolean = true,
 ) {
     val density = LocalDensity.current
     val thumbSize = 56.dp
@@ -119,7 +120,7 @@ fun VirtualDirectionPad(
                 )
                 .background(Color(0xFFF6F8FB), CircleShape)
                 .border(1.dp, Color.White, CircleShape)
-                .pointerInput(maxThumbDistancePx, boundaryTolerancePx) {
+                .pointerInput(maxThumbDistancePx, boundaryTolerancePx, allowBoundaryLock) {
                     coroutineScope {
                         awaitEachGesture {
                             var boundaryLockJob: Job? = null
@@ -146,7 +147,7 @@ fun VirtualDirectionPad(
                                 val isAtBoundary =
                                     hypot(thumbOffset.x, thumbOffset.y) >=
                                         maxThumbDistancePx - boundaryTolerancePx
-                                if (isAtBoundary && boundaryLockJob == null) {
+                                if (allowBoundaryLock && isAtBoundary && boundaryLockJob == null) {
                                     boundaryLockJob = launch {
                                         delay(BOUNDARY_LOCK_DURATION_MS)
                                         isLocked = true

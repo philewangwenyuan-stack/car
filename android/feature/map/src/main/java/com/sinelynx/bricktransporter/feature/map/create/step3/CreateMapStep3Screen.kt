@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sinelynx.bricktransporter.core.model.state.DevicePosePayload
-import com.sinelynx.bricktransporter.feature.map.ui.RobotPoseIcon
+import com.sinelynx.bricktransporter.feature.map.ui.RasterMapRobotFootprint
 import com.sinelynx.bricktransporter.feature.map.R
 import com.sinelynx.bricktransporter.feature.common.component.ConfirmOverlayDialog
 import com.sinelynx.bricktransporter.feature.map.create.component.CreateMapWizardBottomBar
@@ -1529,32 +1529,9 @@ private fun CreateMapRegionCanvas(
             }
         }
 
-        // 绘制机器人最新位置指示器，使用 ic_robot 图标
         val image = bitmap
-        if (image != null && canvasSize.width > 0 && canvasSize.height > 0) {
-            robotPose?.let { pose ->
-                val fit = fitTransform(
-                    Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
-                    image.width,
-                    image.height,
-                    mapZoom,
-                    mapPan,
-                )
-                val center = worldToScreen(
-                    MapWorldPoint(pose.x, pose.y),
-                    raster,
-                    image.width,
-                    image.height,
-                    fit
-                )
-                if (center != null) {
-                    RobotPoseIcon(
-                        center = center,
-                        headingDeg = pose.headingDeg,
-                        markerSize = 40.dp
-                    )
-                }
-            }
+        if (image != null) {
+            RasterMapRobotFootprint(robotPose, raster, image.width to image.height, mapZoom, mapPan)
         }
         if (image != null && activeRegion != null && canvasSize.width > 0) {
             RegionHandles(

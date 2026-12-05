@@ -2,9 +2,10 @@
 # Body and lidar mounting measured by tape on 2026-11-30; wheelbase is approximate.
 # Rear track and wheel radius retain the 2026-11-12 measurements.
 vehicle:
-  wheelbase: 1.2
-  rear_track: 0.8
+  wheelbase: 1.2 # rear axle centre to the single front wheel steering axis
+  rear_track: 0.8 # centre-to-centre spacing of the two driven rear wheels
   wheel_radius: 0.25
+  tire_width: 0.12 # provisional width, shared by all three wheels
   front_overhang: 0.37 # front edge 1.57 m minus approximate wheelbase 1.20 m
   rear_overhang: 0.65
   body_width: 1.11
@@ -23,4 +24,4 @@ vehicle:
   provenance:
     measured: [wheelbase, rear_track, wheel_radius, rear_overhang, body_width, lidar_x, lidar_z]
     derived: [front_overhang]
-    provisional: [body_height, mass, max_steering, lidar_hfov]
+    provisional: [body_height, mass, tire_width, max_steering, lidar_hfov]

@@ -190,7 +190,7 @@ class LioModeManager {
     node_.param<std::string>("map_topic", map_topic, "/map");
     std::ostringstream resolution_arg;
     resolution_arg << std::setprecision(std::numeric_limits<double>::max_digits10) << resolution;
-    return {"roslaunch", "--no-summary", "--sigint-timeout=5", "--sigterm-timeout=2",
+    return {"roslaunch", "--no-summary", "--skip-log-check", "--sigint-timeout=5", "--sigterm-timeout=2",
             "tile_scheduler_cpp", "tile_3d_lio.launch", "managed:=true", "mode:=" + mode,
             std::string("auto_initialize_grid:=") + boolean(initialize_grid),
             "calibration_file:=" + calibration, std::string("simulation:=") + boolean(simulation),
@@ -264,6 +264,7 @@ class LioModeManager {
         return true;
       }
       const bool had_child = child_ > 0;
+      const auto started = Clock::now();
       setStatus("idle", false, "switching to " + mode);
       if (!stopChild()) throw std::runtime_error("previous managed launch did not exit");
       const auto cleanup_deadline = Clock::now() + 2s;
@@ -274,6 +275,7 @@ class LioModeManager {
       }
       if (!conflict.empty()) throw std::runtime_error("Super-LIO node still running: " + conflict);
       if (stopping()) throw std::runtime_error("Super-LIO manager is shutting down");
+      const auto cleanup_done = Clock::now();
       if (mode != "idle") {
         startChild(mode, initialize_grid);
         bool simulation;
@@ -289,6 +291,10 @@ class LioModeManager {
         }
       }
       setStatus(mode, true, "entered " + mode + " mode");
+      ROS_INFO_STREAM("Super-LIO " << mode << " startup: cleanup_ms="
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(cleanup_done - started).count()
+                      << " launch_and_ready_ms="
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - cleanup_done).count());
     } catch (const std::exception& error) {
       fail(error.what());
     }

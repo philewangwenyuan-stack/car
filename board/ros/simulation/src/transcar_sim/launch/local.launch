@@ -1,6 +1,6 @@
 <launch>
   <arg name="gui" default="true"/>
-  <arg name="lidar_backend" default="gpu_ray"/>
+  <arg name="lidar_backend" default="cpu"/>
   <arg name="scene" default="single_floor"/>
   <arg name="spawn_x" default="$(eval -5 if arg('scene') == 'hnlbzf' else 0)"/>
   <arg name="spawn_y" default="$(eval 10.6 if arg('scene') == 'hnlbzf' else 0)"/>

@@ -26,9 +26,9 @@ bash scripts/build_acados.sh
 bash scripts/local_sim.sh --offline
 ```
 
-默认启动两层建筑的一层，使用 ROS 本地测试通道和模拟 PLC。额外终端运行 ROS 工具前执行 `source scripts/env.sh`。单层回归用 `--scene single_floor`，两层从二层出发用 `--spawn-floor 2`，无 GPU 显示用 `--headless --lidar-backend cpu`。场景与地图操作见 [本机仿真](docs/LOCAL_WSL.md) 和 [操作顺序](docs/OPERATION_ORDER.md)。
+以上命令在两层建筑的一层启动 ROS 本地测试通道、模拟 PLC 和 GPU 雷达。额外终端运行 ROS 工具前执行 `source scripts/env.sh`。单层回归用 `--scene single_floor`，两层从二层出发用 `--spawn-floor 2`。用 `--headless` 关闭 Gazebo 窗口，服务端仍需 OpenGL。无可用显示时用 `--headless --lidar-backend cpu`。场景与地图操作见 [本机仿真](docs/LOCAL_WSL.md) 和 [操作顺序](docs/OPERATION_ORDER.md)。
 
-接入平板时使用 `bash scripts/local_sim.sh`。启动前停止使用同一 MQTT 身份的其他调度实例。
+接入平板时使用 `bash scripts/local_sim.sh`，默认从 HNLBZF 三层启动。要测试两层物理电梯，显式指定 `--scene two_floor`。启动前停止使用同一 MQTT 身份的其他调度实例。
 
 ### acados 车式 MPC
 
@@ -38,7 +38,7 @@ bash scripts/local_sim.sh --offline
 sudo apt-get install -y git curl cmake build-essential python3-venv
 bash scripts/build_acados.sh
 bash scripts/build.sh
-bash scripts/local_sim.sh --offline --headless --lidar-backend cpu
+bash scripts/local_sim.sh --offline --headless
 ```
 
 可用 `python3 scripts/verify_acados.py .tools/acados-runtime-$(uname -m)/lib/libtranscar_acados_backend.so logs/mpc-tracking/acados-bicycle` 重跑运动学闭环。ROS/Gazebo 跟踪用 `source scripts/env.sh`，再运行 `python3 scripts/heading_workflow_smoke.py --tracking-run acados-01`。每次使用新的运行名。配置说明见 [车式 MPC 参数](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/carlike/mpc_local_planner_params.yaml)。

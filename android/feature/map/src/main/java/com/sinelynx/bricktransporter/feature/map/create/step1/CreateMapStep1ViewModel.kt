@@ -28,9 +28,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 步骤 1：实时遥控机器人扫图建图的 ViewModel。
@@ -61,14 +64,14 @@ class CreateMapStep1ViewModel @Inject constructor(
     private var statusUpdatesJob: Job? = null
     // 摇杆处于非零位置或边缘锁定时，定时循环补发遥控指令的协程 Job（200ms 周期喂狗防底盘超时制动）
     private var continuousJoystickSendJob: Job? = null
-    // 当前雷达控制指令的发布任务；同一时间只允许一个指令在途。
-    private var radarCommandJob: Job? = null
     // 缓存最近一次手势产生的摇杆坐标位置
     private var latestJoystickPosition = JoystickPosition(0f, 0f, 0f, 0f, 0f)
     // 缓存最新设备综合状态，用于在进入页面或状态重置时立即恢复模式门禁。
     private var latestDeviceStatuses: Map<String, DeviceStatusData> = emptyMap()
+    private var statusBeforeMappingReply: DeviceStatusData? = null
     // 标识是否已经完成进入流程初始化
     private var initialized = false
+    private var pageEntered = false
     private var currentDeviceId: String? = null
     private var currentMapId: String? = null
     private var currentFloorId: String? = null
@@ -86,7 +89,13 @@ class CreateMapStep1ViewModel @Inject constructor(
                 _uiState.update { state -> state.copy(robotPose = pose) }
             }
         }
-        // 3. 设备上报的控制模式只驱动建图摇杆门禁，不回发模式指令。
+        viewModelScope.launch {
+            messageGateway.connectionUpdates.collect { connected ->
+                _uiState.update { it.copy(isConnected = connected) }
+                refreshJoystickControlPermission()
+            }
+        }
+        // 用设备上报的模式控制摇杆；切换手动由用户操作触发。
         viewModelScope.launch {
             messageGateway.deviceStatuses.collect { statuses ->
                 latestDeviceStatuses = statuses
@@ -100,8 +109,8 @@ class CreateMapStep1ViewModel @Inject constructor(
      * 当进入第一步建图页面时调用（由 Route 驱动）。
      */
     fun onEnter(deviceId: String, projectTreeNo: String?, mapId: String?, mapName: String?) {
+        pageEntered = true
         currentDeviceId = deviceId.trim().takeIf(String::isNotEmpty)
-        refreshJoystickControlPermission()
         startDeviceStatusUpdates()
         if (!initialized) {
             initialized = true
@@ -124,10 +133,10 @@ class CreateMapStep1ViewModel @Inject constructor(
             currentMapName = mapName?.trim()?.takeIf(String::isNotEmpty) ?: currentFloorName
             _uiState.value = CreateMapStep1UiState(
                 isConnected = messageGateway.isConnected(),
-                isJoystickControlAllowed = isJoystickControlAllowed(),
             )
 
         }
+        refreshJoystickControlPermission()
         restoreMappingSession()
         if (_uiState.value.mappingSessionId != null) startSnapshotLoop()
     }
@@ -138,45 +147,99 @@ class CreateMapStep1ViewModel @Inject constructor(
      * 自动回收定时器、下发归零速度包，防止机器人底盘惯性溜车。
      */
     fun onLeave() {
+        pageEntered = false
         statusUpdatesJob?.cancel()
         statusUpdatesJob = null
         snapshotJob?.cancel()
         snapshotJob = null
-        radarCommandJob?.cancel()
-        radarCommandJob = null
-        _uiState.update { it.resetRelocalizationEditor().copy(radarCommandInFlight = null) }
-        stopJoystickContinuousSend()
-        // 强制发送一个速度为 0 的停止控制包，确保底盘彻底刹车
-        sendJoystickCommand(0f, 0f, force = true)
+        _uiState.update { it.resetRelocalizationEditor() }
+        stopJoystick()
     }
 
     /** 申请弹出确认取消建图对话框 */
     fun requestCancelBuild() {
+        val state = _uiState.value
+        if (state.isBusy) return
         _uiState.update { it.copy(pendingDialog = CreateMapStep1Dialog.ConfirmCancel) }
     }
 
     fun confirmCancelBuild() {
-        if (_uiState.value.radarCommandInFlight != null || _uiState.value.isSaving) return
-        stopJoystickContinuousSend()
-        sendJoystickCommand(0f, 0f, force = true)
-        val session = _uiState.value.mappingSessionId
-        _uiState.update { it.copy(pendingDialog = null, isSaving = true) }
+        val state = _uiState.value
+        if (state.isBusy) return
+        val session = state.mappingSessionId
+        val deviceId = currentDeviceId
+        val statusBeforeCancel = deviceId?.let(latestDeviceStatuses::get)
+        _uiState.update { it.copy(pendingDialog = null, isCancelling = true) }
+        snapshotJob?.cancel()
+        stopJoystick()
         viewModelScope.launch {
-            val result = if (session == null) Result.success(Unit)
-                else messageGateway.cancelMapping(requireDeviceId(), session)
-            _uiState.update { it.copy(isSaving = false) }
-            result.onSuccess {
+            val result = if (session == null) {
+                Result.success(Unit)
+            } else if (deviceId == null || !messageGateway.isConnected()) {
+                Result.failure(IllegalStateException("设备未连接，重连后可重试取消建图"))
+            } else {
+                withTimeoutOrNull(CANCEL_BUILD_TIMEOUT_MS) {
+                    messageGateway.cancelMapping(deviceId, session)
+                } ?: Result.failure(IllegalStateException(CANCEL_BUILD_TIMEOUT_MESSAGE))
+            }
+            val latestStatus = deviceId?.let(latestDeviceStatuses::get)
+            val deviceConfirmedIdle = session != null && statusBeforeCancel != latestStatus &&
+                latestStatus?.mappingSessionId == "" && latestStatus.radarSystemStatus == "Idle"
+            if (result.isSuccess || deviceConfirmedIdle) {
                 snapshotJob?.cancel()
-                _uiState.update { it.copy(raster = null, mappingSessionId = null, mappingActive = false) }
+                _uiState.update {
+                    it.copy(isCancelling = false, raster = null, mappingSessionId = null, mappingActive = false)
+                }
                 navigateBackTo(MapRoutes.Home)
-            }.onFailure { showMessage(it.message ?: "取消建图失败，请重试") }
+            } else {
+                val error = result.exceptionOrNull()
+                _uiState.update { it.copy(
+                    isCancelling = false,
+                    userMessage = if (error is TimeoutCancellationException) CANCEL_BUILD_TIMEOUT_MESSAGE
+                        else error?.message ?: "取消建图失败，请重试",
+                ) }
+                if (pageEntered && _uiState.value.mappingSessionId != null) startSnapshotLoop()
+            }
+        }
+    }
+
+    fun requestManualControl() {
+        val state = _uiState.value
+        val deviceId = currentDeviceId ?: return
+        if (state.isBusy || !messageGateway.isConnected() ||
+            !state.isAutomaticControl || state.isDeviceEmergencyStopped || !initialized ||
+            (state.mappingActive && state.mappingSessionId == null)
+        ) return
+        _uiState.update { it.copy(isSwitchingToManual = true) }
+        viewModelScope.launch {
+            val error = withTimeoutOrNull(MANUAL_CONTROL_TIMEOUT_MS) {
+                val result = messageGateway.switchToManualControl(deviceId)
+                if (result.isSuccess) {
+                    messageGateway.deviceStatuses.first { statuses ->
+                        statuses[deviceId]?.resolvedControlMode() == DeviceControlMode.MANUAL
+                    }
+                }
+                result
+            }?.exceptionOrNull()
+            refreshJoystickControlPermission()
+            _uiState.update { it.copy(
+                isSwitchingToManual = false,
+                userMessage = when {
+                    it.isJoystickControlAllowed -> it.userMessage
+                    error == null || error is TimeoutCancellationException -> "设备未确认手动模式，请重试"
+                    else -> error.message ?: "切换手动模式失败，请重试"
+                },
+            ) }
         }
     }
 
     private fun restoreMappingSession() {
         val state = _uiState.value
-        if (!initialized || state.isSaving || state.radarCommandInFlight != null) return
+        if (!pageEntered || !initialized || state.isBusy) return
         val status = currentDeviceId?.let(latestDeviceStatuses::get) ?: return
+        // 设备列表的其他状态更新可能重复带上开启建图前的旧状态。
+        if (status == statusBeforeMappingReply) return
+        statusBeforeMappingReply = null
         val active = status.mappingSessionId.isNotBlank()
         val session = status.mappingSessionId.takeIf {
             active && status.mappingMapId == currentMapId && status.mappingFloorId == currentFloorId &&
@@ -201,7 +264,7 @@ class CreateMapStep1ViewModel @Inject constructor(
 
     fun onRadarCommandClick(command: CreateMapRadarCommand) {
         if (command != CreateMapRadarCommand.ENTER_MAPPING ||
-            _uiState.value.radarCommandInFlight != null || _uiState.value.isSaving) return
+            _uiState.value.isBusy) return
         if (_uiState.value.mappingActive && _uiState.value.pendingDialog != CreateMapStep1Dialog.ConfirmRestart) {
             _uiState.update { it.copy(pendingDialog = CreateMapStep1Dialog.ConfirmRestart) }
             return
@@ -210,21 +273,27 @@ class CreateMapStep1ViewModel @Inject constructor(
         val floorId = currentFloorId ?: return
         val deviceId = currentDeviceId ?: return
         val session = java.util.UUID.randomUUID().toString()
-        stopJoystickContinuousSend()
-        sendJoystickCommand(0f, 0f, force = true)
+        stopJoystick()
         snapshotJob?.cancel()
         _uiState.update { it.copy(
             raster = null, robotPose = null, pendingDialog = null, radarCommandInFlight = command,
         ) }
-        radarCommandJob = viewModelScope.launch {
+        viewModelScope.launch {
             val result = messageGateway.startMapping(deviceId, mapId, floorId, session)
+            if (result.isSuccess) {
+                statusBeforeMappingReply = latestDeviceStatuses[deviceId]?.takeIf { it.mappingSessionId != session }
+            }
             _uiState.update { it.copy(
                 radarCommandInFlight = null,
-                mappingActive = result.isSuccess,
-                mappingSessionId = session.takeIf { result.isSuccess },
+                mappingActive = result.isSuccess || it.mappingActive,
+                mappingSessionId = if (result.isSuccess) session else it.mappingSessionId,
             ) }
-            result.onSuccess { startSnapshotLoop() }
-                .onFailure { showMessage(it.message ?: "开启建图失败，请重试") }
+            result.onSuccess { if (pageEntered) startSnapshotLoop() }
+                .onFailure {
+                    restoreMappingSession()
+                    if (pageEntered && _uiState.value.mappingSessionId != null) startSnapshotLoop()
+                    showMessage(it.message ?: "开启建图失败，请重试")
+                }
         }
     }
 
@@ -354,7 +423,7 @@ class CreateMapStep1ViewModel @Inject constructor(
      * 2. 当摇杆松开归零且未锁定，终止 200ms 周期补发，并强制 (`force = true`) 下发刹车指令。
      */
     fun onJoystickChanged(position: JoystickPosition) {
-        if (!isJoystickControlAllowed()) return
+        if (!canSendJoystickMotion()) return
         latestJoystickPosition = position
         val shouldKeepSending = position.isLocked || position.normalizedX != 0f || position.normalizedY != 0f
         if (shouldKeepSending) {
@@ -382,7 +451,7 @@ class CreateMapStep1ViewModel @Inject constructor(
     /** 确认紧急刹车：下发整机刹车包并提示用户 */
     fun confirmEmergencyStop() {
         _uiState.update { it.copy(pendingDialog = null) }
-        stopJoystickContinuousSend()
+        stopJoystick()
         viewModelScope.launch {
             Log.d(TAG, "MQTT sendEmergencyStop request")
             val result = messageGateway.sendEmergencyStop()
@@ -401,15 +470,14 @@ class CreateMapStep1ViewModel @Inject constructor(
         val state = _uiState.value
         val session = state.mappingSessionId ?: return showMessage("请先开启建图")
         if (state.raster == null) return showMessage("尚未生成有效地图，请继续扫描")
-        if (state.isSaving) return
+        if (state.isBusy) return
         val mapId = currentMapId ?: return showMessage("地图 ID 无效")
         val floorId = currentFloorId ?: return showMessage("请返回并重新选择楼层")
         val floorName = currentFloorName.ifBlank { floorId }
         val mapName = currentMapName.ifBlank { floorName }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
-            stopJoystickContinuousSend()
-            sendJoystickCommand(0f, 0f, force = true)
+            stopJoystick()
             snapshotJob?.cancel()
             val result = messageGateway.saveMapping(requireDeviceId(), mapId, mapName, floorId, floorName, session)
             _uiState.update { it.copy(isSaving = false) }
@@ -435,9 +503,12 @@ class CreateMapStep1ViewModel @Inject constructor(
                 _uiState.update { it.copy(isConnected = connected) }
                 if (connected) {
                     val session = _uiState.value.mappingSessionId ?: break
-                    messageGateway.requestMappingSnapshot(requireDeviceId(), session).onSuccess { raster ->
+                    messageGateway.requestMappingSnapshot(requireDeviceId(), session).onSuccess { snapshot ->
                         _uiState.update { state ->
-                            if (state.mappingSessionId == session) state.copy(raster = raster) else state
+                            if (state.mappingSessionId != session) state else state.copy(
+                                raster = snapshot.raster,
+                                robotPose = state.robotPose ?: snapshot.robotPose,
+                            )
                         }
                     }
                 }
@@ -471,13 +542,13 @@ class CreateMapStep1ViewModel @Inject constructor(
      * 作用：防止手指停在摇杆半路不动时停止发包，导致底盘触发遥控超时自动制动。
      */
     private fun startJoystickContinuousSend() {
-        if (!isJoystickControlAllowed()) return
+        if (!canSendJoystickMotion()) return
         if (continuousJoystickSendJob?.isActive == true) return
         continuousJoystickSendJob = viewModelScope.launch {
             delay(CONTINUOUS_JOYSTICK_SEND_INTERVAL_MS)
             while (
                 isActive &&
-                isJoystickControlAllowed() &&
+                canSendJoystickMotion() &&
                 (latestJoystickPosition.isLocked || latestJoystickPosition.normalizedX != 0f || latestJoystickPosition.normalizedY != 0f)
             ) {
                 val control = calculateCreateMapManualControl(latestJoystickPosition.distanceRatio)
@@ -501,6 +572,12 @@ class CreateMapStep1ViewModel @Inject constructor(
         continuousJoystickSendJob = null
     }
 
+    private fun stopJoystick() {
+        stopJoystickContinuousSend()
+        latestJoystickPosition = ZERO_JOYSTICK_POSITION
+        sendJoystickCommand(0f, 0f, force = true)
+    }
+
     /**
      * 发送底盘摇杆控制速度包。
      *
@@ -515,19 +592,22 @@ class CreateMapStep1ViewModel @Inject constructor(
         maxSpeedMps: Float = FIXED_MAX_SPEED_MPS,
         force: Boolean = false,
     ) {
-        if (!isJoystickControlAllowed()) return
+        val deviceId = currentDeviceId ?: return
+        val isStop = x == 0f && y == 0f
+        if (!isStop && !canSendJoystickMotion()) return
+        if (isStop && !isJoystickControlAllowed()) return
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastControlSentAtMs < CONTROL_THROTTLE_MS) return
         lastControlSentAtMs = now
         viewModelScope.launch {
-            if (!isJoystickControlAllowed()) return@launch
+            if (!isStop && (deviceId != currentDeviceId || !canSendJoystickMotion())) return@launch
             Log.d(
                 TAG,
                 "MQTT sendRobotControl request: remoteX=$x, remoteY=$y, speedRatio=$speedRatio, " +
                     "maxSpeedMps=$maxSpeedMps",
             )
             val result = messageGateway.sendRobotControl(
-                deviceId = requireDeviceId(),
+                deviceId = deviceId,
                 remoteX = x,
                 remoteY = y,
                 speedRatio = speedRatio.coerceIn(0f, MAX_SPEED_RATIO),
@@ -539,8 +619,16 @@ class CreateMapStep1ViewModel @Inject constructor(
 
     /** 将当前设备上报模式同步为 UI 和发送层的统一摇杆门禁。 */
     private fun refreshJoystickControlPermission() {
-        val allowed = isJoystickControlAllowed()
-        _uiState.update { it.copy(isJoystickControlAllowed = allowed) }
+        val status = currentDeviceId?.let(latestDeviceStatuses::get)
+        val connected = messageGateway.isConnected()
+        val allowed = connected && currentDeviceId != null && isCreateMapJoystickControlAllowed(status)
+        _uiState.update { it.copy(
+            isConnected = connected,
+            isJoystickControlAllowed = allowed,
+            hasControlStatus = status != null,
+            isAutomaticControl = status?.resolvedControlMode() == DeviceControlMode.AUTOMATIC,
+            isDeviceEmergencyStopped = status?.emergencyStopActive == true,
+        ) }
         if (!allowed) {
             stopJoystickContinuousSend()
             latestJoystickPosition = ZERO_JOYSTICK_POSITION
@@ -549,6 +637,12 @@ class CreateMapStep1ViewModel @Inject constructor(
 
     private fun isJoystickControlAllowed(): Boolean =
         isCreateMapJoystickControlAllowed(currentDeviceId?.let(latestDeviceStatuses::get))
+
+    private fun canSendJoystickMotion(): Boolean {
+        val state = _uiState.value
+        return pageEntered && !state.isBusy && messageGateway.isConnected() && isJoystickControlAllowed() &&
+            (!state.mappingActive || state.mappingSessionId != null)
+    }
 
     private fun logMqttResult(api: String, result: Result<*>) {
         result.fold(
@@ -571,6 +665,9 @@ class CreateMapStep1ViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "CreateMapStep1"
+        const val CANCEL_BUILD_TIMEOUT_MS = 25_000L
+        const val CANCEL_BUILD_TIMEOUT_MESSAGE = "设备未确认退出建图，请重试"
+        const val MANUAL_CONTROL_TIMEOUT_MS = 20_000L
         // 扫图快照轮询周期 1.5s
         const val MAP_SNAPSHOT_INTERVAL_MS = 1_500L
         // 普通手势滑动发送频率节流限制：100ms (10Hz)
@@ -583,9 +680,9 @@ class CreateMapStep1ViewModel @Inject constructor(
     }
 }
 
-/** 建图摇杆只在手动模式可用；无状态或旧设备字段无效时按协议规则默认手动。 */
+/** 等待目标车上报状态，再按协议识别其手动模式及急停状态。 */
 internal fun isCreateMapJoystickControlAllowed(status: DeviceStatusData?): Boolean =
-    status?.resolvedControlMode() != DeviceControlMode.AUTOMATIC
+    status != null && !status.emergencyStopActive && status.resolvedControlMode() == DeviceControlMode.MANUAL
 
 internal data class CreateMapManualControlValues(
     val speedRatio: Float,

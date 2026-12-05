@@ -5,16 +5,11 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Options1
-        - /Local Planner1/TebPoses1
-        - /Local Planner1/TebMarker1
         - /Local Planner1/LocalPath1
         - /Local Planner1/LocalCostmap1
         - /Global Planner1/GlobalPath1
         - /Global Planner1/GlobalCostmap1
         - /Robot1/Robot Footprint1
-        - /Obstacle1
-        - /Obstacle1/Footprint estimation1
-        - /Obstacle1/Marker1
         - /TF1/Frames1
         - /Path1
       Splitter Ratio: 0.6050959825515747
@@ -75,31 +70,6 @@ Visualization Manager:
     - Class: rviz/Group
       Displays:
         - Alpha: 1
-          Arrow Length: 0.30000001192092896
-          Axes Length: 0.30000001192092896
-          Axes Radius: 0.009999999776482582
-          Class: rviz/PoseArray
-          Color: 255; 25; 0
-          Enabled: true
-          Head Length: 0.07000000029802322
-          Head Radius: 0.029999999329447746
-          Name: TebPoses
-          Queue Size: 10
-          Shaft Length: 0.23000000417232513
-          Shaft Radius: 0.009999999776482582
-          Shape: Arrow (Flat)
-          Topic: /robot_0/move_base/TebLocalPlannerROS/teb_poses
-          Unreliable: false
-          Value: true
-        - Class: rviz/Marker
-          Enabled: true
-          Marker Topic: /robot_0/move_base/TebLocalPlannerROS/teb_markers
-          Name: TebMarker
-          Namespaces:
-            {}
-          Queue Size: 100
-          Value: true
-        - Alpha: 1
           Buffer Length: 1
           Class: rviz/Path
           Color: 255; 0; 0
@@ -120,7 +90,7 @@ Visualization Manager:
           Radius: 0.029999999329447746
           Shaft Diameter: 0.10000000149011612
           Shaft Length: 0.10000000149011612
-          Topic: /robot_0/move_base/TebLocalPlannerROS/local_plan
+          Topic: /move_base/MpcLocalPlannerROS/local_plan
           Unreliable: false
           Value: true
         - Alpha: 0.4000000059604645
@@ -158,7 +128,7 @@ Visualization Manager:
           Radius: 0.029999999329447746
           Shaft Diameter: 0.10000000149011612
           Shaft Length: 0.10000000149011612
-          Topic: /move_base/TebLocalPlannerROS/local_plan
+          Topic: /move_base/GlobalPlanner/plan
           Unreliable: false
           Value: true
         - Alpha: 0.699999988079071
@@ -181,7 +151,7 @@ Visualization Manager:
           Enabled: true
           Name: Robot Footprint
           Queue Size: 10
-          Topic: /robot_0/move_base/local_costmap/footprint
+          Topic: /move_base/local_costmap/footprint
           Unreliable: false
           Value: true
         - Alpha: 1
@@ -207,28 +177,11 @@ Visualization Manager:
           Size (Pixels): 3
           Size (m): 0.009999999776482582
           Style: Flat Squares
-          Topic: /robot_0/scan
+          Topic: /scan
           Unreliable: false
           Use Fixed Frame: true
           Use rainbow: true
           Value: true
-        - Alpha: 1
-          Arrow Length: 0.10000000149011612
-          Axes Length: 0.30000001192092896
-          Axes Radius: 0.009999999776482582
-          Class: rviz/PoseArray
-          Color: 255; 25; 0
-          Enabled: false
-          Head Length: 0.07000000029802322
-          Head Radius: 0.029999999329447746
-          Name: AMCL Particles
-          Queue Size: 10
-          Shaft Length: 0.23000000417232513
-          Shaft Radius: 0.009999999776482582
-          Shape: Arrow (Flat)
-          Topic: /robot_0/particlecloud
-          Unreliable: false
-          Value: false
         - Class: rviz/TF
           Enabled: false
           Filter (blacklist): ""
@@ -278,32 +231,11 @@ Visualization Manager:
             Shaft Length: 1
             Shaft Radius: 0.05000000074505806
             Value: Arrow
-          Topic: /robot_0/odom
+          Topic: /lio/robo/odom
           Unreliable: false
           Value: false
       Enabled: true
       Name: Robot
-    - Class: rviz/Group
-      Displays:
-        - Alpha: 1
-          Class: rviz/Polygon
-          Color: 25; 255; 0
-          Enabled: true
-          Name: Footprint estimation
-          Queue Size: 10
-          Topic: /costmap_polygons
-          Unreliable: false
-          Value: true
-        - Class: rviz/Marker
-          Enabled: true
-          Marker Topic: /standalone_converter/costmap_polygon_markers
-          Name: Marker
-          Namespaces:
-            {}
-          Queue Size: 100
-          Value: true
-      Enabled: true
-      Name: Obstacle
     - Alpha: 1
       Class: rviz/Polygon
       Color: 25; 255; 0
@@ -383,7 +315,7 @@ Visualization Manager:
       Radius: 0.029999999329447746
       Shaft Diameter: 0.10000000149011612
       Shaft Length: 0.10000000149011612
-      Topic: /move_base/TebLocalPlannerROS/local_plan
+      Topic: /moved_path
       Unreliable: false
       Value: true
   Enabled: true

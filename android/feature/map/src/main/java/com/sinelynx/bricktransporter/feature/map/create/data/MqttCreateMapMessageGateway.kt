@@ -4,6 +4,7 @@ import android.util.Base64
 import com.sinelynx.bricktransporter.core.model.state.MapImagePayload
 import com.sinelynx.bricktransporter.core.model.state.DevicePosePayload
 import com.sinelynx.bricktransporter.core.mqtt.client.CommandReplyData
+import com.sinelynx.bricktransporter.core.mqtt.client.DeviceControlMode
 import com.sinelynx.bricktransporter.core.mqtt.client.MapCoordinateData
 import com.sinelynx.bricktransporter.core.mqtt.client.PlatformMqttClient
 import com.sinelynx.bricktransporter.core.mqtt.client.toDevicePosePayload
@@ -59,6 +60,11 @@ class MqttCreateMapMessageGateway @Inject constructor(
     }
 
     override fun isConnected(): Boolean = mqttClient.isConnected()
+
+    override val connectionUpdates = mqttClient.connectionState.map { mqttClient.isConnected() }
+
+    override suspend fun switchToManualControl(deviceId: String): Result<Unit> =
+        mqttClient.setControlMode(deviceId, DeviceControlMode.MANUAL)
     
     override suspend fun startDeviceStatusUpdates(): Result<Unit> = mqttClient.acquireDeviceStatusUpdates()
     
@@ -100,7 +106,11 @@ class MqttCreateMapMessageGateway @Inject constructor(
             PreviewRequestData(mapId = LIVE_MAP_ID, includeOverlay = false, sessionId = sessionId),
         ).mapCatching { reply ->
             check(reply.sessionId == sessionId && reply.mapId == LIVE_MAP_ID) { "建图预览与当前会话不匹配" }
-            reply.toMapImagePayload().toCreateMapRaster()
+            val pose = reply.robotPose?.takeIf { it.available }?.let {
+                val heading = it.baseHeadingDeg ?: it.headingDeg
+                DevicePosePayload(it.x.toFloat(), it.y.toFloat(), heading.toFloat())
+            }?.takeIf { it.x.isFinite() && it.y.isFinite() && it.headingDeg.isFinite() }
+            CreateMapSnapshot(reply.toMapImagePayload().toCreateMapRaster(), pose)
         }
 
     override suspend fun saveMapping(

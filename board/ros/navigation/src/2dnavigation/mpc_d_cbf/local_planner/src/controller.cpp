@@ -135,6 +135,7 @@ void odomCallback(const nav_msgs::Odometry::ConstPtr& odomIn,
 
 void cmd_velCallback(const geometry_msgs::Twist::ConstPtr& cmd_vel)
 {
+    if (handleMode) return;
     latestCmdVel = *cmd_vel;
     cmdVelTime = ros::Time::now().toSec();
     receivedCmdVel = true;
@@ -144,10 +145,8 @@ void handle_dataCallback(const std_msgs::Int8::ConstPtr& handle_data)
 {
     ROS_INFO("handle_data: %d", handle_data->data);
     handleTime = ros::Time::now().toSec();
-    if (handle_data->data == 1)
-        handleMode = true;
-    else 
-        handleMode = false;
+    handleMode = handle_data->data == 1;
+    if (handleMode) receivedCmdVel = false;
 }
 
 void stopHandler(const std_msgs::Int8::ConstPtr& stop)
@@ -370,8 +369,10 @@ int main(int argc, char** argv)
         double vx = latestCmdVel.linear.x;
         double vw = latestCmdVel.angular.z;
 
-        if (!receivedCmdVel || currentTime - cmdVelTime > cmdVelTimeout) {
-            ROS_WARN_THROTTLE(1.0, "cmd_vel超时，已停车");
+        if (handleMode || !receivedCmdVel || currentTime - cmdVelTime > cmdVelTimeout) {
+            if (!handleMode && safetyStop == 0) {
+                ROS_WARN_THROTTLE(1.0, "cmd_vel超时，已停车");
+            }
             vx = 0;
             vw = 0;
         }

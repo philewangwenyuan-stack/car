@@ -463,14 +463,14 @@ class PlatformMqttClient @Inject constructor(
         request(
             deviceTopic(deviceId, MqttTopics::radarModeMapping),
             MapSessionData(sessionId, requireProjectId(), mapId, floorId),
-            MAP_SAVE_TIMEOUT_MS,
+            MAPPING_START_TIMEOUT_MS,
         ).map { Unit }
 
     suspend fun cancelMapping(deviceId: String, sessionId: String): Result<Unit> =
         request(
             deviceTopic(deviceId, MqttTopics::radarModeIdle),
             MapSessionData(sessionId, requireProjectId()),
-            MAP_SAVE_TIMEOUT_MS,
+            MAPPING_CANCEL_TIMEOUT_MS,
         ).map { Unit }
 
     suspend fun armRelocalization(
@@ -1189,6 +1189,8 @@ class PlatformMqttClient @Inject constructor(
         const val DEFAULT_GLOBAL_PATH_MAX_POINTS = 500
         /** 等待嵌入式保存地图回复的最长时间（600 秒）。 */
         const val MAP_SAVE_TIMEOUT_MS = 600_000L
+        const val MAPPING_START_TIMEOUT_MS = 115_000L
+        const val MAPPING_CANCEL_TIMEOUT_MS = 22_000L
         /** 等待嵌入式下载指定地图和项目索引的最长时间（600 秒）。 */
         const val MAP_DOWNLOAD_TIMEOUT_MS = 600_000L
         /** 等待嵌入式设置任务 ID 回复的最长时间（60 秒）。 */

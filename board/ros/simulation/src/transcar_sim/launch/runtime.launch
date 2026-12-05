@@ -22,7 +22,7 @@
   <arg name="floor_z" default="$(eval {'single_floor': {1: 0}, 'two_floor': {1: 0, 2: arg('storey_height')}, 'hnlbzf': {3: 0}}[arg('scene')][int(arg('spawn_floor'))])"/>
   <arg name="spawn_z" default="$(eval 0.01 + float(arg('floor_z')))"/>
   <arg name="gui" default="true"/>
-  <arg name="lidar_backend" default="gpu_ray"/>
+  <arg name="lidar_backend" default="cpu"/>
   <arg name="lio_mode" default="idle"/>
   <arg name="navigation" default="false"/>
   <arg name="mpc_solver" default="acados"/>
@@ -41,11 +41,14 @@
   <group if="$(eval arg('role') in ['simulator', 'all'] and arg('mode') == 'sim')">
     <arg name="vehicle_model" value="$(eval {'gpu_ray': 'vehicle_gpu.sdf', 'cpu': 'vehicle.sdf'}[arg('lidar_backend')])"/>
     <group>
-      <env name="DISPLAY" value="$(eval optenv('TRANSCAR_GAZEBO_SERVER_DISPLAY', optenv('DISPLAY', '')))"/>
+      <!-- A headless CPU sensor can run without the forwarded SSH display. -->
+      <env name="DISPLAY" value="$(eval optenv('TRANSCAR_GAZEBO_SERVER_DISPLAY', '') if not arg('gui') and arg('lidar_backend') == 'cpu' else optenv('TRANSCAR_GAZEBO_SERVER_DISPLAY', optenv('DISPLAY', '')))"/>
+      <env name="LIBGL_ALWAYS_INDIRECT" value="$(eval '0' if not arg('gui') and arg('lidar_backend') == 'cpu' else optenv('TRANSCAR_GAZEBO_SERVER_LIBGL_ALWAYS_INDIRECT', optenv('LIBGL_ALWAYS_INDIRECT', '0')))"/>
       <env name="XAUTHORITY" value="$(eval optenv('TRANSCAR_GAZEBO_SERVER_XAUTHORITY', optenv('XAUTHORITY', env('HOME') + '/.Xauthority')))"/>
       <include file="$(find gazebo_ros)/launch/empty_world.launch">
         <arg name="world_name" value="$(find transcar_sim)/worlds/$(arg scene).world"/>
         <arg name="gui" value="false"/>
+        <arg name="server_required" value="true"/>
       </include>
     </group>
     <node if="$(arg gui)" pkg="transcar_sim" type="gazebo_gui.py" name="gazebo_gui" output="screen"/>

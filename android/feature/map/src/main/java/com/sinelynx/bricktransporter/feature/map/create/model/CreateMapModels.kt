@@ -326,7 +326,7 @@ enum class CreateMapRadarCommand(val displayName: String) {
  * @property pendingDialog 当前需要挂起展示的对话框类型，为 null 时不展示
  * @property userMessage 显示给用户的临时 Snackbar 提示文本
  * @property isConnected 机器人底盘与 MQTT 通信连接是否畅通
- * @property isJoystickControlAllowed 当前设备是否为手动模式，决定是否显示并允许使用摇杆
+ * @property isJoystickControlAllowed 当前设备是否允许手动遥控
  */
 data class CreateMapStep1UiState(
     val raster: CreateMapRaster? = null,
@@ -334,8 +334,13 @@ data class CreateMapStep1UiState(
     val pendingDialog: CreateMapStep1Dialog? = null,
     val userMessage: String? = null,
     val isConnected: Boolean = false,
-    val isJoystickControlAllowed: Boolean = true,
+    val isJoystickControlAllowed: Boolean = false,
+    val hasControlStatus: Boolean = false,
     val isSaving: Boolean = false,
+    val isCancelling: Boolean = false,
+    val isAutomaticControl: Boolean = false,
+    val isDeviceEmergencyStopped: Boolean = false,
+    val isSwitchingToManual: Boolean = false,
     val mappingActive: Boolean = false,
     val mappingSessionId: String? = null,
     val radarCommandInFlight: CreateMapRadarCommand? = null,
@@ -362,6 +367,9 @@ data class CreateMapStep1UiState(
      */
     val isRelocalizationSubmitting: Boolean = false,
 ) {
+    val isBusy: Boolean
+        get() = isSaving || isCancelling || isSwitchingToManual || radarCommandInFlight != null
+
     /**
      * 「保存重定位」按钮可用的全部前置条件：
      * 1. 已进入编辑态（[isRelocalizationEditing]）；

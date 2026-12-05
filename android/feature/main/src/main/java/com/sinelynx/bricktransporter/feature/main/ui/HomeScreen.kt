@@ -40,7 +40,7 @@ import com.sinelynx.bricktransporter.core.designsystem.theme.LogoIcon
 import com.sinelynx.bricktransporter.core.util.`package`.PackageUtils
 import com.sinelynx.bricktransporter.feature.common.component.DeviceStatusBar
 import com.sinelynx.bricktransporter.feature.common.component.ConfirmOverlayDialog
-import com.sinelynx.bricktransporter.feature.common.component.EmergencyStopButton
+import com.sinelynx.bricktransporter.feature.common.component.EmergencyStopTopBar
 import com.sinelynx.bricktransporter.feature.main.R
 import com.sinelynx.bricktransporter.feature.main.viewmodel.HomeModuleTab
 import com.sinelynx.bricktransporter.feature.main.viewmodel.HomeViewModel
@@ -241,76 +241,71 @@ private fun HomeTopBar(
         PackageUtils.getCurrentVersionName(context)
     }
 
-    Box(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.align(Alignment.TopStart),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
+    EmergencyStopTopBar(
+        onEmergencyStopClick = onEmergencyClick,
+        emergencyStopText = stringResource(R.string.home_emergency_stop),
+        startContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                LogoIcon(size = 32.dp, res = CommonR.drawable.ic_topabr_logo)
-            }
-            Text(
-                text = stringResource(R.string.home_app_title),
-                fontSize = 20.sp,
-                color = Color(0xFF202937),
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 12.dp)
-            )
-            if (versionName.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LogoIcon(size = 32.dp, res = CommonR.drawable.ic_topabr_logo)
+                }
                 Text(
-                    text = "v ${versionName.removePrefix("v")}",
-                    fontSize = 12.sp,
-                    color = Color(0xFF64748B),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-        }
-
-        EmergencyStopButton(
-            onClick = onEmergencyClick,
-            modifier = Modifier.align(Alignment.TopCenter),
-            text = stringResource(R.string.home_emergency_stop)
-        )
-
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            debugContent()
-            DeviceStatusBar()
-            if (accountName.isNotBlank()) {
-                Text(
-                    text = accountName,
-                    fontSize = 14.sp,
+                    text = stringResource(R.string.home_app_title),
+                    fontSize = 20.sp,
                     color = Color(0xFF202937),
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    modifier = Modifier.padding(start = 12.dp)
                 )
+                if (versionName.isNotBlank()) {
+                    Text(
+                        text = "v ${versionName.removePrefix("v")}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
-            /*Box(
-                modifier = Modifier.clip(CircleShape),
-                contentAlignment = Alignment.Center
+        },
+        endContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_home_close),
-                    contentDescription = stringResource(R.string.home_close_content_description),
-                    tint = Color.Unspecified,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clickable(onClick = onCloseClick)
-                )
-            }*/
-        }
-    }
+                debugContent()
+                DeviceStatusBar()
+                if (accountName.isNotBlank()) {
+                    Text(
+                        text = accountName,
+                        fontSize = 14.sp,
+                        color = Color(0xFF202937),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+                /*Box(
+                    modifier = Modifier.clip(CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_home_close),
+                        contentDescription = stringResource(R.string.home_close_content_description),
+                        tint = Color.Unspecified,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable(onClick = onCloseClick)
+                    )
+                }*/
+            }
+        },
+    )
 }
 
 @Composable

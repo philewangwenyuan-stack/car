@@ -12,8 +12,8 @@ MpcLocalPlannerROS:
     type: simple_car  # 车式模型。输出 linear.x 为有符号车速，angular.z 为前轮转角（rad）。
     simple_car:
       wheelbase: 1.2            # 前转向轮到后轴的距离（m）。
-      front_wheel_driving: false  # 使用后轮驱动、前轮转向的模型。
-      max_vel_x: 0.25            # 前进速度上限（m/s）。
+      front_wheel_driving: true  # 使用后轮驱动、前轮转向的模型。
+      max_vel_x: 0.45            # 前进速度上限（m/s）。
       max_vel_x_backwards: 0.20  # 倒车速度绝对值上限（m/s），配置填正数。
       # 左右最大转角绝对值（rad）。轴距或转角改动时，同步核对全局规划的最小转弯半径。
       max_steering_angle: 0.78
@@ -31,7 +31,7 @@ MpcLocalPlannerROS:
 
   # 避障距离与求解后的轨迹碰撞复核。
   collision_avoidance:
-    min_obstacle_dist: 0.10  # 优化要求的车体轮廓与障碍物最小间距（m）。
+    min_obstacle_dist: 0.15  # 优化要求的车体轮廓与障碍物最小间距（m）。
     force_inclusion_dist: 0.50  # 轮廓距离小于该值的障碍物全部纳入当前预测位姿的优化约束（m）。
     cutoff_dist: 2.50            # 距当前预测位姿的车体轮廓超过该值的障碍物，会被优化器过滤（m）。
     enable_dynamic_obstacles: false  # 关闭障碍物运动预测。当前代价地图障碍仍参与避障。

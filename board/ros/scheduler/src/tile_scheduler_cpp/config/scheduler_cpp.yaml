@@ -163,7 +163,6 @@ mqtt_enabled: true
 # rg/cloud/deviceCtrl/<devCode>/...
 # 小车唯一设备编码：MQTT、电梯请求用户编码、视频流名称和播放地址共用。
 # 设置为 auto 时才会读取 RK3588 serial-number 或 machine-id。
-# device_code: XM00013326072415543179801
 device_code: XM00021626112514223495400
 mqtt_dev_code_prefix: TC_
 mqtt_broker_host: 14.18.91.10
@@ -172,9 +171,7 @@ mqtt_client_id: auto
 # 临时联调账号；正式部署前应迁移到设备本地密钥文件或环境变量。
 # 环境变量仅在这里留空时回退读取：MQTT_USERNAME/MQTT_PASSWORD 或
 # MQTT_ACCESS_KEY/MQTT_ACCESS_SECRET。
-# mqtt_username: "YMN6NVTF3Q6YFMBMQJMLTMWW"
 mqtt_username: "E7S0IPKLUBVAN5E7MMSFOWY4"
-# mqtt_password: "3A8DA3B2E69483D0965AB5239B7FE5BC04E3CEFE" 
 mqtt_password: "B8B7BAFC78EF9C1DD7CAAF5CE67E64963097561C"
 mqtt_keepalive_sec: 60
 mqtt_qos: 1

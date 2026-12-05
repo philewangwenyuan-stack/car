@@ -742,10 +742,10 @@ data class DeviceStatusData(
     val unloadingIndex: Int = 0,
     val unloadingCompletedCount: Int = 0,
     val unloadingTargetCount: Int = 0,
+    val baseHeadingDeg: Double? = null,
 ) {
     val x: Double get() = if (odomX != 0.0) odomX else rawX
     val y: Double get() = if (odomY != 0.0) odomY else rawY
-    val displayHeadingDeg: Double get() = 90.0 - headingDeg
 }
 
 /**
@@ -761,11 +761,11 @@ fun DeviceStatusData.resolvedControlMode(): DeviceControlMode = when (controlMod
     }
 }
 
-/** 转换为页面通用位姿；显示角度减去嵌入式返回的当前对齐角，并补偿图标默认朝向的 90° 偏差。 */
+/** 使用车体的地图坐标系航向。旧版调度只有 headingDeg 时兼容该字段。 */
 fun DeviceStatusData.toDevicePosePayload() = DevicePosePayload(
     x = x.toFloat(),
     y = y.toFloat(),
-    headingDeg = displayHeadingDeg.toFloat(),
+    headingDeg = (baseHeadingDeg?.takeIf(Double::isFinite) ?: headingDeg).toFloat(),
     alignmentYawDeg = currentAlignmentYawDeg.toFloat(),
 )
 
@@ -775,6 +775,15 @@ data class MapPreviewOriginData(
     val x: Double,
     val y: Double,
     val headingDeg: Double,
+)
+
+@Serializable
+data class MapPreviewRobotPose(
+    val available: Boolean = false,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val headingDeg: Double = 0.0,
+    val baseHeadingDeg: Double? = null,
 )
 
 /**
@@ -877,6 +886,7 @@ data class CommandReplyData(
     val version: Int? = null,
     val pointCount: Int? = null,
     val mapVersion: Int? = null,
+    val robotPose: MapPreviewRobotPose? = null,
 ) {
     /** 该回复是否表示业务执行成功。 */
     val isSuccess: Boolean get() = result == "success"

@@ -7,6 +7,8 @@
 !/src/test/java/com/sinelynx/bricktransporter/
 !/src/test/java/com/sinelynx/bricktransporter/feature/
 !/src/test/java/com/sinelynx/bricktransporter/feature/map/
+!/src/test/java/com/sinelynx/bricktransporter/feature/map/ui/
+!/src/test/java/com/sinelynx/bricktransporter/feature/map/ui/MapRobotFootprintTest.kt
 !/src/test/java/com/sinelynx/bricktransporter/feature/map/create/
 !/src/test/java/com/sinelynx/bricktransporter/feature/map/create/MapBitmapSamplingTest.kt
 !/src/test/java/com/sinelynx/bricktransporter/feature/map/create/step1/

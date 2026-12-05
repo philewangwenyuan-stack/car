@@ -53,6 +53,7 @@ fun CreateMapStep1Route(
             onConfirmCancel = viewModel::confirmCancelBuild,
             onDismissDialog = viewModel::dismissDialog,
             onJoystickChanged = viewModel::onJoystickChanged,
+            onRequestManualControl = viewModel::requestManualControl,
             onRadarCommandClick = viewModel::onRadarCommandClick,
             // 将 Step 1 新增的人工重定位编辑流程事件统一透传给 ViewModel，
             // Screen 仅消费回调，不再持有任何业务状态。
