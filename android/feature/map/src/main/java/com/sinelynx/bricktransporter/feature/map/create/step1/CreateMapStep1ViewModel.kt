@@ -668,8 +668,8 @@ class CreateMapStep1ViewModel @Inject constructor(
         const val CANCEL_BUILD_TIMEOUT_MS = 25_000L
         const val CANCEL_BUILD_TIMEOUT_MESSAGE = "设备未确认退出建图，请重试"
         const val MANUAL_CONTROL_TIMEOUT_MS = 20_000L
-        // 扫图快照轮询周期 1.5s
-        const val MAP_SNAPSHOT_INTERVAL_MS = 1_500L
+        // 扫图快照轮询周期 5.5s
+        const val MAP_SNAPSHOT_INTERVAL_MS = 5_500L
         // 普通手势滑动发送频率节流限制：100ms (10Hz)
         const val CONTROL_THROTTLE_MS = 100L
         // 摇杆非零点按住或锁定状态下，底盘喂狗周期补发间隔：200ms (5Hz)

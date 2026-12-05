@@ -154,6 +154,7 @@ fun MonitorRoute(
         // （开始点选/坐标变更/航向变更/取消/保存）以及关闭弹窗。
         onMapManagementFloorSelected = viewModel::selectMapManagementFloor,
         onLoadMapForLocalization = viewModel::loadMapForLocalization,
+        onRetryMapManagementPreview = viewModel::retryMapManagementPreview,
         onMapManagementRadarCommandClick = viewModel::sendMapManagementRadarCommand,
         onBeginMapManagementRelocalizationPointSelection =
             viewModel::beginMapManagementRelocalizationPointSelection,
@@ -190,6 +191,7 @@ fun MonitorScreen(
     onFloorSelected: (String) -> Unit,
     onDismissJoystickDialog: () -> Unit,
     onLoadMapForLocalization: () -> Unit = {},
+    onRetryMapManagementPreview: (Boolean) -> Unit = {},
     onMapManagementFloorSelected: (String) -> Unit,
     onMapManagementRadarCommandClick: (CreateMapRadarCommand) -> Unit,
     onBeginMapManagementRelocalizationPointSelection: () -> Unit,
@@ -201,10 +203,12 @@ fun MonitorScreen(
     onElevatorControl: suspend (String, ElevatorPanelAction, Int?) -> Result<ElevatorPanelStatus>,
     modifier: Modifier = Modifier
 ) {
-    val mapBitmap by rememberDecodedImageBitmap(uiState.mapImageBytes)
-    val joystickMapBitmap by rememberDecodedImageBitmap(
-        uiState.joystickMapImagePayload?.imageBytes
-    )
+    val decodedMap by rememberDecodedImageBitmap(uiState.mapImageBytes)
+    val mapBitmap = decodedMap?.takeIf { it.bytes === uiState.mapImageBytes }?.bitmap
+    val joystickMapBytes = uiState.joystickMapImagePayload?.imageBytes
+    val decodedJoystickMap by rememberDecodedImageBitmap(joystickMapBytes)
+    val joystickMap = decodedJoystickMap?.takeIf { it.bytes === joystickMapBytes }
+    val joystickMapBitmap = joystickMap?.bitmap
     Box(modifier = modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             // 左侧设备列表栏
@@ -315,7 +319,7 @@ fun MonitorScreen(
         // 与重定位提交三个「进行中」标志，任一为真即锁定控件。
         if (uiState.showMapManagementDialog) {
             MapManagementDialog(
-                floorOptions = uiState.floorOptions,
+                floorOptions = uiState.mapManagementFloorOptions,
                 selectedFloorId = uiState.mapManagementFloorId,
                 mapBitmap = joystickMapBitmap,
                 mapImagePayload = uiState.joystickMapImagePayload,
@@ -333,6 +337,11 @@ fun MonitorScreen(
                 initialPoseAllowed = uiState.mapManagementInitialPoseAllowed,
                 localizationStatus = "车辆定位 · ${uiState.mapManagementLocatedFloor ?: "未定位"}\n" +
                     uiState.mapManagementLocalizationStatus,
+                previewLoading = uiState.mapManagementPreviewLoading ||
+                    (joystickMapBytes != null && joystickMap == null),
+                previewError = uiState.mapManagementPreviewError
+                    ?: "地图预览图片无法读取".takeIf { joystickMap != null && joystickMapBitmap == null },
+                onRetryPreview = { onRetryMapManagementPreview(joystickMap != null && joystickMapBitmap == null) },
                 onFloorSelected = onMapManagementFloorSelected,
                 onLoadMap = onLoadMapForLocalization,
                 onRadarCommandClick = onMapManagementRadarCommandClick,
@@ -350,18 +359,21 @@ fun MonitorScreen(
     }
 }
 
+private data class DecodedMapImage(val bytes: ByteArray, val bitmap: ImageBitmap?)
+
 @Composable
-private fun rememberDecodedImageBitmap(imageBytes: ByteArray?) = produceState<ImageBitmap?>(
+private fun rememberDecodedImageBitmap(imageBytes: ByteArray?) = produceState<DecodedMapImage?>(
     initialValue = null,
     key1 = imageBytes,
 ) {
     value = null
     val bytes = imageBytes ?: return@produceState
-    value = withContext(Dispatchers.Default) {
+    val bitmap = withContext(Dispatchers.Default) {
         runCatching {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         }.getOrNull()
     }
+    value = DecodedMapImage(bytes, bitmap)
 }
 
 @Composable

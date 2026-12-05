@@ -8,6 +8,7 @@ import com.sinelynx.bricktransporter.core.mqtt.client.ElevatorPanelStatus
 import com.sinelynx.bricktransporter.core.mqtt.client.DeviceControlMode
 import com.sinelynx.bricktransporter.core.mqtt.client.DeviceStatusData
 import com.sinelynx.bricktransporter.core.mqtt.client.GlobalPathReplyData
+import com.sinelynx.bricktransporter.core.mqtt.client.LocalMapMetadataData
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRadarCommand
 import kotlinx.coroutines.flow.Flow
 
@@ -30,7 +31,11 @@ interface MonitorMessageGateway {
     /** 主动请求设备生成并返回当前地图快照。 */
     suspend fun requestMapSnapshot(deviceId: String, includeOverlay: Boolean = false): Result<Unit>
 
-    /** 设置设备当前所在楼层及该楼层使用的地图。 */
+    /** 查询当前项目在设备上保存的地图。 */
+    suspend fun requestSavedMaps(deviceId: String): Result<List<LocalMapMetadataData>> =
+        Result.failure(UnsupportedOperationException("设备地图目录不可用"))
+
+    /** 获取已保存地图的预览。 */
     suspend fun requestSavedPreview(deviceId: String, mapId: String): Result<MapImagePayload> =
         Result.failure(UnsupportedOperationException("地图预览不可用"))
 

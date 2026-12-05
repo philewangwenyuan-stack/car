@@ -1618,7 +1618,8 @@ FileManagementResult FileManagementClient::uploadProjectSubdirectory(
       if (!nested.success) return nested;
     }
     if (!manifest.empty()) {
-      std::string path = "/tmp/tilecarrier-map-bundle-XXXXXX";
+      // The generated manifest uses the same upload-root check as other files.
+      std::string path = allowed_root_ + "/.tilecarrier-map-bundle-XXXXXX";
       const int fd = ::mkstemp(&path[0]);
       if (fd < 0) return parseResult(0, "", "could not stage map checksum manifest");
       FILE* output = ::fdopen(fd, "wb");
@@ -1636,7 +1637,10 @@ FileManagementResult FileManagementClient::uploadProjectSubdirectory(
       const auto remote = map_id + "_map_bundle.json";
       auto uploaded = uploadFileToFolder(path, remote_parent, true, remote, report_id);
       ::unlink(path.c_str());
-      if (!uploaded.success) return uploaded;
+      if (!uploaded.success) {
+        uploaded.message = "project upload failed at map_bundle.json: " + uploaded.message;
+        return uploaded;
+      }
       local_file_paths.insert(relative + "/" + remote);
       ++uploaded_files;
     }

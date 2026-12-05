@@ -73,6 +73,9 @@ class MqttMonitorMessageGateway @Inject constructor(
         }
     }
 
+    override suspend fun requestSavedMaps(deviceId: String) =
+        mqttClient.requestLocalMapList(deviceId).map { it.maps }
+
     override suspend fun requestSavedPreview(deviceId: String, mapId: String) =
         mqttClient.requestMapPreview(deviceId, PreviewRequestData(mapId = mapId, includeOverlay = false))
             .mapCatching {

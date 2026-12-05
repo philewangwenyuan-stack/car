@@ -7,7 +7,7 @@ android {
     defaultConfig {
         minSdk = 26
         versionCode = 3
-        versionName = "0.1.13"
+        versionName = "0.1.14"
 
         // 仅包括中文和英文必要的语言资源
         androidResources {

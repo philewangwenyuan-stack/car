@@ -1,5 +1,6 @@
 package com.sinelynx.bricktransporter.feature.monitor.viewmodel
 
+import android.graphics.BitmapFactory
 import androidx.lifecycle.viewModelScope
 import com.sinelynx.bricktransporter.core.common.base.viewmodel.BaseViewModel
 import com.sinelynx.bricktransporter.core.data.repository.LocalMapRepository
@@ -13,6 +14,7 @@ import com.sinelynx.bricktransporter.core.model.state.DevicePosePayload
 import com.sinelynx.bricktransporter.core.model.state.MapImagePayload
 import com.sinelynx.bricktransporter.core.util.toast.ToastUtils
 import com.sinelynx.bricktransporter.feature.common.component.JoystickPosition
+import com.sinelynx.bricktransporter.feature.map.create.data.PgmMapDecoder
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRadarCommand
 import com.sinelynx.bricktransporter.feature.map.create.model.MapWorldPoint
 import com.sinelynx.bricktransporter.feature.monitor.data.MonitorMessageGateway
@@ -21,12 +23,14 @@ import com.sinelynx.bricktransporter.core.mqtt.client.ElevatorPanelAction
 import com.sinelynx.bricktransporter.core.mqtt.client.DeviceStatusData
 import com.sinelynx.bricktransporter.core.mqtt.client.GlobalPathPointData
 import com.sinelynx.bricktransporter.core.mqtt.client.GlobalPathReplyData
+import com.sinelynx.bricktransporter.core.mqtt.client.LocalMapMetadataData
 import com.sinelynx.bricktransporter.core.mqtt.client.resolvedControlMode
 import com.sinelynx.bricktransporter.navigation.AppNavigator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -184,6 +188,9 @@ data class MonitorUiState(
     val mapManagementDeviceId: String? = null,
     /** 地图管理弹窗内当前选中的楼层，用于展示对应地图快照。 */
     val mapManagementFloorId: String? = null,
+    val mapManagementDeviceFloors: List<FloorOptionUiState>? = null,
+    val mapManagementPreviewLoading: Boolean = false,
+    val mapManagementPreviewError: String? = null,
     /** 楼层切换请求是否正在下发（用于禁用楼层下拉与其它控件）。 */
     val mapManagementFloorChangeInFlight: Boolean = false,
     val mapManagementInitialPoseAllowed: Boolean = false,
@@ -221,6 +228,9 @@ data class MonitorUiState(
     val joystickRobotPose: DevicePosePayload? = null,
     val isConnected: Boolean = false
 ) {
+    val mapManagementFloorOptions: List<FloorOptionUiState>
+        get() = mapManagementDeviceFloors ?: floorOptions
+
     /**
      * 「保存重定位」按钮可用的全部前置条件（地图管理弹窗版本）。
      *
@@ -310,6 +320,7 @@ class MonitorViewModel @Inject constructor(
     appState: AppState,
     private val messageGateway: MonitorMessageGateway,
     private val localMapRepository: LocalMapRepository,
+    private val pgmMapDecoder: PgmMapDecoder,
 ) : BaseViewModel(navigator, appState) {
 
     private val globalAppState = appState
@@ -320,6 +331,8 @@ class MonitorViewModel @Inject constructor(
     private var currentTaskIds: Map<String, String> = emptyMap()
     private var statusUpdatesJob: Job? = null
     private var snapshotJob: Job? = null
+    private var mapManagementPreviewJob: Job? = null
+    private var mapManagementLoadJob: Job? = null
     private var latestRobotPoses: Map<String, DevicePosePayload> = emptyMap()
     private var latestDeviceStatuses: Map<String, DeviceStatusData> = emptyMap()
     // 摇杆处于非零位置或锁定状态时，定时循环补发遥控指令的协程 Job（200ms 周期喂狗防底盘超时制动）
@@ -374,13 +387,9 @@ class MonitorViewModel @Inject constructor(
                         val targetSelectedId = current.selectedFloorId
                             ?.takeIf { id -> catalog.floorOptions.any { it.id == id } }
                             ?: catalog.floorOptions.firstOrNull()?.id
-                        val targetMapManagementFloorId = current.mapManagementFloorId
-                            ?.takeIf { id -> catalog.floorOptions.any { it.id == id } }
-                            ?: catalog.floorOptions.firstOrNull()?.id
                         current.copy(
                             floorOptions = catalog.floorOptions,
                             selectedFloorId = targetSelectedId,
-                            mapManagementFloorId = targetMapManagementFloorId,
                         )
                     }
                 }
@@ -488,6 +497,7 @@ class MonitorViewModel @Inject constructor(
                     stopJoystickContinuousSend(sendStop = false)
                     stopCylinderControl()
                     stopSnapshotLoop()
+                    if (_uiState.value.showMapManagementDialog) closeMapManagementDialog()
                 }
                 _uiState.update { current ->
                     current.copy(
@@ -661,7 +671,7 @@ class MonitorViewModel @Inject constructor(
                                 val status = snapshot.statuses[it]
                                 status?.radarLocalizationReady == true &&
                                     status.localizationMapId == resolveMapManagementFloorOption(
-                                        current.mapManagementFloorId.orEmpty(), current.floorOptions,
+                                        current.mapManagementFloorId.orEmpty(), current.mapManagementFloorOptions,
                                     )?.mapId
                             },
                             snapshot.poses,
@@ -671,7 +681,7 @@ class MonitorViewModel @Inject constructor(
                         } else {
                             val status = mapManagementDeviceId?.let(snapshot.statuses::get)
                             val selectedMap = resolveMapManagementFloorOption(
-                                current.mapManagementFloorId.orEmpty(), current.floorOptions,
+                                current.mapManagementFloorId.orEmpty(), current.mapManagementFloorOptions,
                             )?.mapId
                             val activeStatus = status?.takeIf {
                                 it.localizationMapId == selectedMap &&
@@ -833,9 +843,11 @@ class MonitorViewModel @Inject constructor(
      * @param deviceId 目标设备编码。
      */
     fun openMapManagementDialog(deviceId: String) {
-        mapManagementGeneration++
         val current = _uiState.value
         if (current.devices.none { it.id == deviceId && it.online }) return
+        mapManagementGeneration++
+        mapManagementPreviewJob?.cancel()
+        mapManagementLoadJob?.cancel()
         stopJoystickContinuousSend(sendStop = true)
         stopCylinderControl()
         stopSnapshotLoop()
@@ -854,6 +866,9 @@ class MonitorViewModel @Inject constructor(
                 showMapManagementDialog = true,
                 mapManagementDeviceId = deviceId,
                 mapManagementFloorId = initialFloorId,
+                mapManagementDeviceFloors = null,
+                mapManagementPreviewLoading = false,
+                mapManagementPreviewError = null,
                 mapManagementFloorChangeInFlight = false,
                 mapManagementInitialPoseAllowed = false,
                 mapManagementSessionId = null,
@@ -869,24 +884,28 @@ class MonitorViewModel @Inject constructor(
                 isMapManagementRelocalizationSubmitting = false,
             )
         }
-        initialFloorId?.let(::selectMapManagementFloor)
+        if (initialFloorId != null) selectMapManagementFloor(initialFloorId)
+        else retryMapManagementPreview()
     }
 
     /**
      * 关闭地图管理弹窗并停止实时地图刷新。
      *
-     * 若重定位请求正在下发则拒绝关闭，避免用户在请求未结束时中断会话导致设备/UI 状态不一致；
-     * 正常关闭时清空弹窗绑定设备、楼层、雷达指令与重定位编辑等全部状态。
+     * 关闭后旧请求的回复不会更新新弹窗。已下发的设备操作由设备继续处理。
      */
     fun closeMapManagementDialog() {
-        if (_uiState.value.isMapManagementRelocalizationSubmitting) return
         mapManagementGeneration++
+        mapManagementPreviewJob?.cancel()
+        mapManagementLoadJob?.cancel()
         stopSnapshotLoop()
         _uiState.update {
             it.copy(
                 showMapManagementDialog = false,
                 mapManagementDeviceId = null,
                 mapManagementFloorId = null,
+                mapManagementDeviceFloors = null,
+                mapManagementPreviewLoading = false,
+                mapManagementPreviewError = null,
                 mapManagementFloorChangeInFlight = false,
                 mapManagementInitialPoseAllowed = false,
                 mapManagementSessionId = null,
@@ -911,9 +930,9 @@ class MonitorViewModel @Inject constructor(
             current.mapManagementRadarCommandInFlight != null || current.isMapManagementRelocalizationEditing
         ) return
         val deviceId = current.mapManagementDeviceId ?: return
-        val floor = resolveMapManagementFloorOption(floorId, current.floorOptions) ?: return
+        val floor = resolveMapManagementFloorOption(floorId, current.mapManagementFloorOptions) ?: return
         val projectId = appState.projectTree.value.projectId ?: return
-        val generation = ++mapManagementGeneration
+        mapManagementGeneration++
         val status = latestDeviceStatuses[deviceId]?.takeIf {
             it.localizationProjectId == projectId && it.localizationMapId == floor.mapId &&
                 it.localizationSessionId.isNotBlank()
@@ -929,24 +948,90 @@ class MonitorViewModel @Inject constructor(
             joystickMapImagePayload = null,
             mapManagementLocalizationStatus = status?.toLocalizationStatusText() ?: "请选择「加载地图」",
         ) }
-        viewModelScope.launch {
-            val map = localMapRepository.getMap(appState.userId.value, projectId, floor.mapId)
-            val bytes = withContext(Dispatchers.IO) {
-                map?.previewRawLocalPath?.let { path -> runCatching { File(path).readBytes() }.getOrNull() }
+        retryMapManagementPreview()
+    }
+
+    fun retryMapManagementPreview(skipCachedPreview: Boolean = false) {
+        val state = _uiState.value
+        if (!state.showMapManagementDialog) return
+        val deviceId = state.mapManagementDeviceId ?: return
+        val tree = appState.projectTree.value
+        val projectId = tree.projectId ?: run {
+            _uiState.update {
+                it.copy(mapManagementPreviewLoading = false, mapManagementPreviewError = "请先选择项目")
             }
-            val image = if (map != null && bytes != null) createMonitorLocalMapImagePayload(map, bytes)
-                else messageGateway.requestSavedPreview(deviceId, floor.mapId).getOrNull()
-            if (generation == mapManagementGeneration) {
-                _uiState.update { it.copy(joystickMapImagePayload = image) }
+            return
+        }
+        val floor = resolveMapManagementFloorOption(state.mapManagementFloorId.orEmpty(), state.mapManagementFloorOptions)
+        val generation = mapManagementGeneration
+        mapManagementPreviewJob?.cancel()
+        _uiState.update { it.copy(mapManagementPreviewLoading = true, mapManagementPreviewError = null) }
+        mapManagementPreviewJob = viewModelScope.launch {
+            try {
+                if (floor == null) {
+                    val maps = messageGateway.requestSavedMaps(deviceId).getOrThrow()
+                    val options = resolveDeviceMapManagementFloors(tree.roots.toFloorOptions(), maps)
+                    val initial = resolveMapManagementInitialFloorId(
+                        latestDeviceStatuses[deviceId]?.currentFloorId, state.selectedFloorId, options,
+                    ) ?: error("当前项目没有可用于重定位的已保存地图")
+                    if (generation != mapManagementGeneration || !_uiState.value.showMapManagementDialog ||
+                        appState.projectTree.value.projectId != projectId) return@launch
+                    _uiState.update {
+                        it.copy(mapManagementDeviceFloors = options, mapManagementPreviewLoading = false)
+                    }
+                    selectMapManagementFloor(initial)
+                } else {
+                    val image = readMapManagementPreview(deviceId, projectId, floor.mapId, skipCachedPreview)
+                    if (generation != mapManagementGeneration || !_uiState.value.showMapManagementDialog ||
+                        appState.projectTree.value.projectId != projectId) return@launch
+                    _uiState.update { it.copy(joystickMapImagePayload = image, mapManagementPreviewLoading = false) }
+                }
+            } catch (error: Exception) {
+                if (!isActive || (error is CancellationException && error !is TimeoutCancellationException)) throw error
+                if (generation == mapManagementGeneration && _uiState.value.showMapManagementDialog &&
+                    appState.projectTree.value.projectId == projectId) {
+                    val message = if (error is TimeoutCancellationException) {
+                        "地图预览请求超时，请重试"
+                    } else {
+                        error.message ?: "地图预览加载失败"
+                    }
+                    _uiState.update {
+                        it.copy(mapManagementPreviewLoading = false, mapManagementPreviewError = message)
+                    }
+                }
             }
         }
+    }
+
+    private suspend fun readMapManagementPreview(
+        deviceId: String,
+        projectId: String,
+        mapId: String,
+        skipCachedPreview: Boolean,
+    ): MapImagePayload {
+        val local = withContext(Dispatchers.IO) {
+            val map = localMapRepository.getMap(appState.userId.value, projectId, mapId)
+                ?: return@withContext null
+            val bytes = map.previewRawLocalPath?.takeUnless { skipCachedPreview }?.let { path ->
+                runCatching { File(path).readBytes() }.getOrNull()?.takeIf { it.hasMapImageDimensions() }
+            } ?: run {
+                val grid = File(map.rawGridLocalPath)
+                pgmMapDecoder.decode(grid, File(grid, "map.yaml")).getOrNull()?.bytes
+            }
+            bytes?.let { createMonitorLocalMapImagePayload(map, it) }
+        }
+        if (local != null) return local
+        val remote = messageGateway.requestSavedPreview(deviceId, mapId).getOrThrow()
+        check(withContext(Dispatchers.Default) { remote.imageBytes.hasMapImageDimensions() }) { "设备返回的预览图片无法读取" }
+        return remote
     }
 
     fun loadMapForLocalization() {
         val current = _uiState.value
         val deviceId = current.mapManagementDeviceId ?: return
-        val floor = resolveMapManagementFloorOption(current.mapManagementFloorId.orEmpty(), current.floorOptions) ?: return
+        val floor = resolveMapManagementFloorOption(current.mapManagementFloorId.orEmpty(), current.mapManagementFloorOptions) ?: return
         if (current.mapManagementFloorChangeInFlight || current.isMapManagementRelocalizationEditing ||
+            current.isMapManagementRelocalizationSubmitting ||
             current.mapManagementRadarCommandInFlight != null || !messageGateway.isConnected()
         ) return
         val generation = mapManagementGeneration
@@ -954,8 +1039,18 @@ class MonitorViewModel @Inject constructor(
             mapManagementFloorChangeInFlight = true, mapManagementInitialPoseAllowed = false,
             mapManagementSessionId = null, mapManagementLocalizationStatus = "正在加载地图…",
         ) }
-        viewModelScope.launch {
-            val result = messageGateway.prepareLocalizationMap(deviceId, floor.mapId, java.util.UUID.randomUUID().toString())
+        mapManagementLoadJob = viewModelScope.launch {
+            val result: Result<String> = try {
+                withTimeoutOrNull(LOCALIZATION_MAP_LOAD_TIMEOUT_MS) {
+                    messageGateway.prepareLocalizationMap(
+                        deviceId, floor.mapId, java.util.UUID.randomUUID().toString(),
+                    )
+                } ?: Result.failure(IllegalStateException("等待设备超时，请确认设备状态后重试"))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
             if (generation != mapManagementGeneration) return@launch
             _uiState.update { it.copy(
                 mapManagementFloorChangeInFlight = false,
@@ -966,6 +1061,8 @@ class MonitorViewModel @Inject constructor(
                     onFailure = { "地图加载失败：${it.message ?: "请重试"}" },
                 ),
             ) }
+            if (result.isSuccess && _uiState.value.joystickMapImagePayload == null &&
+                !_uiState.value.mapManagementPreviewLoading) retryMapManagementPreview()
         }
     }
 
@@ -976,7 +1073,7 @@ class MonitorViewModel @Inject constructor(
         ) return
         val deviceId = current.mapManagementDeviceId ?: return
         val session = current.mapManagementSessionId ?: return
-        val floor = resolveMapManagementFloorOption(current.mapManagementFloorId.orEmpty(), current.floorOptions) ?: return
+        val floor = resolveMapManagementFloorOption(current.mapManagementFloorId.orEmpty(), current.mapManagementFloorOptions) ?: return
         val generation = mapManagementGeneration
         _uiState.update { it.copy(mapManagementRadarCommandInFlight = command) }
         viewModelScope.launch {
@@ -1075,24 +1172,24 @@ class MonitorViewModel @Inject constructor(
     /**
      * 取消地图管理重定位编辑，复位编辑相关状态。
      *
-     * 请求提交中时拒绝取消，避免半途丢弃请求造成状态不一致。
+     * 先退出编辑，再通知设备解除待输入初始位姿的状态。
      */
     fun cancelMapManagementRelocalization() {
         val state = _uiState.value
+        if (!state.isMapManagementRelocalizationEditing || state.isMapManagementRelocalizationSubmitting) return
+        _uiState.update { it.resetMapManagementRelocalization() }
         val deviceId = state.mapManagementDeviceId ?: return
         val session = state.mapManagementSessionId ?: return
-        val floor = resolveMapManagementFloorOption(state.mapManagementFloorId.orEmpty(), state.floorOptions) ?: return
-        if (state.isMapManagementRelocalizationSubmitting) return
+        val floor = resolveMapManagementFloorOption(
+            state.mapManagementFloorId.orEmpty(), state.mapManagementFloorOptions,
+        ) ?: return
         val generation = mapManagementGeneration
         _uiState.update { it.copy(isMapManagementRelocalizationSubmitting = true) }
         viewModelScope.launch {
             val result = messageGateway.armRelocalization(deviceId, floor.mapId, session, armed = false)
             if (generation != mapManagementGeneration) return@launch
-            result.onSuccess { _uiState.update { it.resetMapManagementRelocalization() } }
-                .onFailure { error ->
-                    _uiState.update { it.copy(isMapManagementRelocalizationSubmitting = false) }
-                    ToastUtils.showError(error.message ?: "取消重定位失败")
-                }
+            _uiState.update { it.copy(isMapManagementRelocalizationSubmitting = false) }
+            result.onFailure { ToastUtils.showError("未确认设备已取消重定位：${it.message ?: "可关闭页面"}") }
         }
     }
 
@@ -1106,8 +1203,8 @@ class MonitorViewModel @Inject constructor(
             return
         }
         _uiState.update { it.copy(isMapManagementRelocalizationSubmitting = true) }
+        val generation = mapManagementGeneration
         viewModelScope.launch {
-            val generation = mapManagementGeneration
             val result = messageGateway.submitInitialPose(
                 deviceId = deviceId,
                 sessionId = session,
@@ -1958,6 +2055,7 @@ class MonitorViewModel @Inject constructor(
         const val CONTINUOUS_JOYSTICK_SEND_INTERVAL_MS = 200L
         const val CYLINDER_CONTROL_INTERVAL_MS = 200L
         const val CONTROL_MODE_CONFIRM_TIMEOUT_MS = 5_000L
+        const val LOCALIZATION_MAP_LOAD_TIMEOUT_MS = 90_000L
         const val LIGHTING_CONFIRM_TIMEOUT_MS = 5_000L
         const val GLOBAL_PATH_REQUEST_TIMEOUT_MS = 3_000L
         const val GLOBAL_PATH_RETRY_INTERVAL_MS = 1_000L
@@ -2317,6 +2415,23 @@ internal fun resolveMapManagementFloorOption(
 internal fun filterMapManagementFloorOptions(
     floorOptions: List<FloorOptionUiState>,
 ): List<FloorOptionUiState> = floorOptions.filter { it.mapId.isNotBlank() }
+
+internal fun resolveDeviceMapManagementFloors(
+    projectFloors: List<FloorOptionUiState>,
+    maps: List<LocalMapMetadataData>,
+): List<FloorOptionUiState> {
+    val mapsByFloor = maps.filter { it.mapId.isNotBlank() }.groupBy { it.floorId }
+    return projectFloors.mapNotNull { floor ->
+        val map = mapsByFloor[floor.id]?.maxByOrNull { it.createdAt.toLongOrNull() ?: 0L }
+        map?.let { floor.copy(mapId = it.mapId) }
+    }
+}
+
+private fun ByteArray.hasMapImageDimensions(): Boolean {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(this, 0, size, options)
+    return options.outWidth > 0 && options.outHeight > 0
+}
 
 internal fun DeviceStatusData.toDeviceDetailsUiState(): DeviceDetailsUiState {
     if (!chassisStatusAvailable) {

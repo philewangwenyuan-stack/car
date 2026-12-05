@@ -30,6 +30,8 @@ bash scripts/local_sim.sh --offline
 
 接入平板时使用 `bash scripts/local_sim.sh`，默认从 HNLBZF 三层启动。要测试两层物理电梯，显式指定 `--scene two_floor`。启动前停止使用同一 MQTT 身份的其他调度实例。
 
+启动图形界面或连接现有仿真时，见 [Gazebo 启动说明](ros/simulation/README.md) 和 [RViz 启动说明](ros/rviz/README.md)。
+
 ### acados 车式 MPC
 
 实车和仿真默认使用 acados 的 SQP-RTI 和部分凝聚 HPIPM。局部规划可使用 `--mpc-solver ipopt` 做对照。车辆模型以后轴为参考点，执行周期为 50 ms，共 20 个预测区间。全局 `PosePlanner` 生成包含行驶方向的路径，`move_base` 在确认车辆停稳后换向。MPC 跟踪当前段，求解结束后沿车体足迹复核轨迹。指定库缺失、求解超时或轨迹复核失败时，规划器拒绝输出本周期控制量。仿真位姿取自 Super-LIO，纵向速度取自 `/sim/joint_states`，舵角指令变化率以上一周期指令为基准。

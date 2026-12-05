@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -48,15 +52,11 @@ import com.sinelynx.bricktransporter.feature.monitor.viewmodel.filterMapManageme
  * 弹窗左侧为可缩放/平移的实时地图，顶部叠加楼层选择器与四个雷达控制按钮；右侧在进入人工重定位
  * 编辑态时展示共享的 [RadarRelocalizationPanel]。除地图与控件外，右上角固定一个关闭按钮。
  *
- * 本组件只负责把外部状态映射到 UI 并把用户事件回传，不持有任何业务状态。关闭按钮在
- * 重定位请求提交中（[isRelocalizationSubmitting]）会禁用，防止请求未完成时中断会话。
- *
- * 使用 `usePlatformDefaultWidth = false` 让弹窗铺满整个窗口，`dismissOnClickOutside = false`
- * 避免误触蒙层导致弹窗关闭（真正关闭必须通过右上角关闭按钮）。
+ * 关闭按钮和系统返回键始终可用。已发出的设备请求由设备继续处理。
  *
  * @param floorOptions 当前项目全部可选楼层。
  * @param selectedFloorId 弹窗内当前选中的楼层 ID（用于楼层下拉与地图对应）。
- * @param mapBitmap 已解码的实时地图位图；为 `null` 时展示加载页。
+ * @param mapBitmap 已解码的地图预览。
  * @param mapImagePayload 地图几何元数据，供坐标换算与重定位渲染使用。
  * @param robotPose 弹窗绑定设备的实时位姿，用于在地图上绘制机器人标记。
  * @param controlsEnabled 楼层切换与雷达按钮的总体可用开关（含楼层切换中/指令下发中等条件）。
@@ -85,6 +85,9 @@ internal fun MapManagementDialog(
     controlsEnabled: Boolean,
     initialPoseAllowed: Boolean = false,
     localizationStatus: String = "",
+    previewLoading: Boolean = false,
+    previewError: String? = null,
+    onRetryPreview: () -> Unit = {},
     isRelocalizationEditing: Boolean,
     relocalizationPosition: MapWorldPoint?,
     relocalizationHeadingDeg: Float,
@@ -118,6 +121,9 @@ internal fun MapManagementDialog(
             controlsEnabled = controlsEnabled,
             initialPoseAllowed = initialPoseAllowed,
             localizationStatus = localizationStatus,
+            previewLoading = previewLoading,
+            previewError = previewError,
+            onRetryPreview = onRetryPreview,
             isRelocalizationEditing = isRelocalizationEditing,
             relocalizationPosition = relocalizationPosition,
             relocalizationHeadingDeg = relocalizationHeadingDeg,
@@ -161,6 +167,9 @@ private fun MapManagementDialogContent(
     controlsEnabled: Boolean,
     initialPoseAllowed: Boolean = false,
     localizationStatus: String = "",
+    previewLoading: Boolean = false,
+    previewError: String? = null,
+    onRetryPreview: () -> Unit = {},
     isRelocalizationEditing: Boolean,
     relocalizationPosition: MapWorldPoint?,
     relocalizationHeadingDeg: Float,
@@ -197,8 +206,22 @@ private fun MapManagementDialogContent(
                         // 地图尚未返回时展示统一的加载页；就绪后使用可缩放的实时地图面板。
                         // 仅当处于重定位编辑且等待点选时，才把 `pointSelectionEnabled` 置 true，
                         // 让画布拦截点击并回传世界坐标，其余时刻保持手势缩放/平移能力。
-                        if (mapBitmap == null) {
-                            MapDataLoadingPage(modifier = Modifier.fillMaxSize())
+                        if (mapBitmap == null || mapImagePayload == null) {
+                            if (previewLoading && previewError == null) {
+                                MapDataLoadingPage(modifier = Modifier.fillMaxSize())
+                            } else {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(previewError ?: "暂无地图预览")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Button(onClick = onRetryPreview) { Text("重试预览") }
+                                        Button(onClick = onDismissRequest) { Text("关闭") }
+                                    }
+                                }
+                            }
                         } else {
                             ZoomableMapPanel(
                                 mapBitmap = mapBitmap,
@@ -241,13 +264,14 @@ private fun MapManagementDialogContent(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             if (!isRelocalizationEditing) {
-                                androidx.compose.material3.Button(
+                                Button(
                                     onClick = onLoadMap,
                                     enabled = controlsEnabled && selectedFloorId != null,
                                 ) { Text("加载地图") }
-                                androidx.compose.material3.Button(
+                                Button(
                                     onClick = { onRadarCommandClick(CreateMapRadarCommand.ENTER_LOCALIZATION) },
-                                    enabled = controlsEnabled && initialPoseAllowed && mapImagePayload != null,
+                                    enabled = controlsEnabled && initialPoseAllowed && mapBitmap != null &&
+                                        mapImagePayload != null,
                                 ) { Text("开启重定位") }
                             }
                         }
@@ -278,21 +302,17 @@ private fun MapManagementDialogContent(
                     modifier = Modifier.align(Alignment.BottomStart)
                         .background(Color.White.copy(alpha = 0.95f)).padding(16.dp),
                 )
-                // 右上角圆形关闭按钮：`zIndex(1f)` 保证覆盖在地图与侧栏之上；
-                // 重定位请求提交中时禁用并降低透明度，防止半途关闭导致会话状态不一致。
+                // 关闭只退出页面，已下发的请求由设备继续处理。
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(24.dp)
                         .zIndex(1f)
-                        .size(32.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color(0xFFB8B8B8))
-                        .clickable(
-                            enabled = !isRelocalizationSubmitting,
-                            onClick = onDismissRequest,
-                        )
-                        .alpha(if (isRelocalizationSubmitting) 0.5f else 1f),
+                        .semantics { contentDescription = "关闭地图管理" }
+                        .clickable(onClick = onDismissRequest),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

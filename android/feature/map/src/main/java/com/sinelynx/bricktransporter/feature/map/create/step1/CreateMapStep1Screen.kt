@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sinelynx.bricktransporter.feature.map.ui.RasterMapRobotFootprint
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import com.sinelynx.bricktransporter.feature.map.create.rememberMapBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -696,12 +698,12 @@ private fun CreateMapRasterLayer(
     uiState: CreateMapStep1UiState,
     onRelocalizationPositionChanged: (MapWorldPoint) -> Unit,
 ) {
-    val bitmap = rememberMapBitmap(uiState.raster?.bytes)
+    val frame = rememberRasterFrame(uiState.raster, uiState.mappingSessionId)
     
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val currentOnPositionChanged by rememberUpdatedState(onRelocalizationPositionChanged)
-    val raster = uiState.raster
-    val image = bitmap
+    val raster = frame?.raster
+    val image = frame?.image
     // 仅当进入重定位编辑态且处于「等待地图点选」中间态时，挂载点击捕获 modifier，
     // 把点击像素坐标反算成世界坐标后回写到 ViewModel。其他状态下画布保持只读，避免误触。
     val pointSelectionModifier = if (
@@ -749,9 +751,9 @@ private fun CreateMapRasterLayer(
             .then(pointSelectionModifier)
             .onSizeChanged { canvasSize = it }
     ) {
-        if (bitmap != null) {
+        if (image != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = image,
                 contentDescription = "实时扫描地图",
                 modifier = Modifier.fillMaxSize()
             )
@@ -764,18 +766,17 @@ private fun CreateMapRasterLayer(
             RasterMapRobotFootprint(uiState.robotPose, raster, image.width to image.height)
         }
 
-        if (image != null && canvasSize.width > 0 && canvasSize.height > 0) {
+        if (image != null && raster != null && canvasSize.width > 0 && canvasSize.height > 0) {
             // 在重定位编辑态下，把用户已选定的位姿在世界坐标系上绘制成蓝色圆点+朝向线，
 // 方便随时校对选点是否落在合适的位置。
             if (uiState.isRelocalizationEditing) {
                 uiState.relocalizationPosition?.let { point ->
-                    val currentRaster = uiState.raster ?: return@let
                     val transform = fitTransform(
                         Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
                         image.width,
                         image.height,
                     )
-                    worldToScreen(point, currentRaster, image.width, image.height, transform)?.let { center ->
+                    worldToScreen(point, raster, image.width, image.height, transform)?.let { center ->
                         RadarRelocalizationPoseMarker(
                             center = center,
                             headingDeg = uiState.relocalizationHeadingDeg,
@@ -785,6 +786,23 @@ private fun CreateMapRasterLayer(
             }
         }
     }
+}
+
+private data class RasterFrame(val raster: CreateMapRaster, val image: ImageBitmap)
+
+@Composable
+private fun rememberRasterFrame(raster: CreateMapRaster?, sessionId: String?): RasterFrame? {
+    if (raster == null) return null
+    val image = rememberMapBitmap(raster.bytes)
+    val decoded = image?.let { RasterFrame(raster, it) }
+    if (sessionId == null) return decoded
+
+    // Keep the last decoded image and its coordinates together during the next decode.
+    var displayed by remember(sessionId) { mutableStateOf<RasterFrame?>(null) }
+    if (decoded != null && displayed != decoded) {
+        SideEffect { displayed = decoded }
+    }
+    return decoded ?: displayed
 }
 
 /**

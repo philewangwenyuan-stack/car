@@ -1,17 +1,23 @@
 package com.sinelynx.bricktransporter.feature.map.create.step1
 
+import android.graphics.Bitmap
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
+import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapGeo
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRadarCommand
+import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapRaster
 import com.sinelynx.bricktransporter.feature.map.create.model.CreateMapStep1UiState
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -111,6 +117,35 @@ class CreateMapStep1ScreenTest {
         }
         composeRule.onNodeWithText("正在退出建图…").assertExists()
         composeRule.onNodeWithText("保存中...", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun livePreviewKeepsLastImageUntilSessionChanges() {
+        val bytes = ByteArrayOutputStream().use { output ->
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            bitmap.recycle()
+            output.toByteArray()
+        }
+        val firstFrame = CreateMapRaster(bytes, 8, 8, CreateMapGeo(8, 8, 0.05f, 0.0, 0.0, 0f))
+        val state = mutableStateOf(CreateMapStep1UiState(isConnected = true, mappingActive = true,
+            mappingSessionId = "scan"))
+        composeRule.setContent { MaterialTheme { BuildMapScreen(uiState = state.value) } }
+
+        composeRule.onNodeWithText("地图加载中...").assertExists()
+        composeRule.runOnIdle { state.value = state.value.copy(raster = firstFrame) }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithContentDescription("实时扫描地图").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val brokenFrame = firstFrame.copy(bytes = byteArrayOf(1, 2, 3))
+        composeRule.runOnIdle { state.value = state.value.copy(raster = brokenFrame) }
+        composeRule.onNodeWithContentDescription("实时扫描地图").assertExists()
+        composeRule.onNodeWithText("地图加载中...").assertDoesNotExist()
+
+        composeRule.runOnIdle { state.value = state.value.copy(mappingSessionId = "next-scan") }
+        composeRule.onNodeWithText("地图加载中...").assertExists()
+        composeRule.onNodeWithContentDescription("实时扫描地图").assertDoesNotExist()
     }
 
     @Composable
