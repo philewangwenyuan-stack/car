@@ -83,8 +83,18 @@ class MqttMonitorMessageGateway @Inject constructor(
                 it.toMapImagePayload()
             }
 
-    override suspend fun prepareLocalizationMap(deviceId: String, mapId: String, sessionId: String) =
-        mqttClient.prepareLocalizationMap(deviceId, mapId, sessionId)
+    override suspend fun prepareLocalizationMap(
+        deviceId: String,
+        mapId: String,
+        sessionId: String,
+        syncProjectIndex: Boolean,
+    ): Result<String> {
+        if (syncProjectIndex) {
+            val result = mqttClient.downloadSelectedMaps(deviceId, emptyList(), includeProjectIndex = true)
+            result.exceptionOrNull()?.let { return Result.failure(it) }
+        }
+        return mqttClient.prepareLocalizationMap(deviceId, mapId, sessionId)
+    }
 
     override suspend fun armRelocalization(deviceId: String, mapId: String, sessionId: String, armed: Boolean) =
         mqttClient.armRelocalization(deviceId, mapId, sessionId, armed)

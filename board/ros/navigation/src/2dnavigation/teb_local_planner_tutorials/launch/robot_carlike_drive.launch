@@ -33,6 +33,8 @@
         <param name="recovery_behavior_enabled" value="false" />
         <!-- The carlike planner emits front-wheel steering angle in angular.z. -->
         <remap from="cmd_vel_origin" to="/cmd_control" />
+        <remap if="$(arg require_road_network)" from="/move_base_simple/goal"
+               to="/tile_scheduler/navigation/validated_goal" />
   	  	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="global_costmap" />
   	 	<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/costmap_common_params.yaml" command="load" ns="local_costmap" />
   		<rosparam file="$(find teb_local_planner_tutorials)/cfg/carlike/local_costmap_params.yaml" command="load" />

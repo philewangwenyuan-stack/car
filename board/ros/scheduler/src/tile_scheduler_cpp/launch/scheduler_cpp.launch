@@ -78,6 +78,8 @@
     <param name="odom_topic" value="$(arg odom_topic)" />
     <param name="navigation_map_topic" value="$(arg navigation_map_topic)" />
     <param name="require_road_network_costmap" value="$(arg require_road_network_costmap)" type="bool"/>
+    <param if="$(arg require_road_network_costmap)" name="navigation_goal_topic"
+           value="/tile_scheduler/navigation/validated_goal"/>
     <param name="sl_linka_port" value="$(arg sl_linka_port)" />
     <param name="file_management_enabled" value="$(arg file_management_enabled)" />
     <param name="file_management_base_url" value="$(arg file_management_base_url)" />

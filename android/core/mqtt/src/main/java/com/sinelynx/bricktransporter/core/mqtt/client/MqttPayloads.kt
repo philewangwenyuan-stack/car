@@ -723,6 +723,7 @@ data class DeviceStatusData(
     val mapVersion: Int = 0,
     val mapHistoryDiskLow: Boolean = false,
     val taskId: String = "",
+    val taskProjectId: String? = null,
     val mapId: String = "",
     val taskState: String = "idle",
     val taskContinueToken: String = "",

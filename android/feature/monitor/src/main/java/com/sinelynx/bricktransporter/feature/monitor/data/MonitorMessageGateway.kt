@@ -39,7 +39,12 @@ interface MonitorMessageGateway {
     suspend fun requestSavedPreview(deviceId: String, mapId: String): Result<MapImagePayload> =
         Result.failure(UnsupportedOperationException("地图预览不可用"))
 
-    suspend fun prepareLocalizationMap(deviceId: String, mapId: String, sessionId: String): Result<String> =
+    suspend fun prepareLocalizationMap(
+        deviceId: String,
+        mapId: String,
+        sessionId: String,
+        syncProjectIndex: Boolean = false,
+    ): Result<String> =
         Result.failure(UnsupportedOperationException("设备不支持独立加载地图"))
 
     suspend fun armRelocalization(

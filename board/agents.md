@@ -2,15 +2,38 @@
 
 本文件按项目约定命名为小写 `agents.md`。修改前显式阅读本文件。所有相对路径以板端项目根目录为基准。部署和验证记录以各文档的日期、当前源码和生效参数为准。
 
-## 从哪里开始
+## 调度与设备接入
 
-| 领域 | 源码与入口 |
+调度包在 [ros/scheduler/src/tile_scheduler_cpp](ros/scheduler/src/tile_scheduler_cpp/)。下表中的 C++ 文件在包内 [src/](ros/scheduler/src/tile_scheduler_cpp/src/)，对应头文件在 [include/tile_scheduler_cpp/](ros/scheduler/src/tile_scheduler_cpp/include/tile_scheduler_cpp/)。
+
+| 要修改的功能 | 先看这里 |
 | --- | --- |
-| 建图、定位和导航 | `ros/navigation/src/`。Super-LIO 位于 `3dLocAndMap/Super-LIO/src/super_lio`，重定位入口为 `src/apps/relocation.cpp`。二维栅格由 `3dLocAndMap/pcd2pgm` 生成。车式导航入口为 `teb_local_planner_tutorials/launch/robot_carlike_drive.launch`，`robot_car_drive_like.launch` 是兼容入口。 |
-| 调度、MQTT、PLC 和电梯 | `ros/scheduler/src/tile_scheduler_cpp/`。查阅 `mqtt_bridge.cpp`、`scheduler_map.cpp`、`radar_controller.cpp`、`lio_bridge.cpp`、`scheduler_navigation.cpp`、`scheduler_transport.cpp`、`chassis_controller.cpp`、`elevator_client.cpp` 和 `elevator_simulation.cpp`。实车入口是 `launch/real_robot.launch`。 |
-| 传感器与共享协议 | 实车雷达使用导航工作空间中的 Livox ROS Driver 2，定位使用 Super-LIO。SL Linka 和 nanopb 在 `ros/third_party/sl_linka/`。 |
-| Gazebo | `ros/simulation/src/transcar_sim/`。运行入口为 `launch/local.launch` 与 `launch/runtime.launch`，场景参数在 `config/`，运动与传感器插件在 `src/`。改车辆或建筑几何时同步更新配置、生成脚本和派生资产。 |
-| 运行与验证 | `scripts/` 提供环境、构建、启动和烟雾测试，`tests/` 提供本机单元测试。目录迁移与旧路径对照见 [目录迁移](docs/PROJECT_LAYOUT.md)。 |
+| 节点启动、ROS 接线和运行状态 | `main.cpp` 进入调度节点，`scheduler_node.cpp` 连接 ROS 与设备后端，`scheduler_runtime.cpp` 处理运行状态和任务收尾。公共声明见 `scheduler_node.hpp`。 |
+| MQTT 收发、命令分发、设备 TCP 接入 | `mqtt_bridge.cpp` 的 `MqttBridge::handleCommand` 和 [MQTT 协议](ros/scheduler/src/tile_scheduler_cpp/docs/mqtt_protocol.md)。TCP 入口是 `sl_link_server.cpp`，共享 SL Linka 与 nanopb 在 [ros/third_party/sl_linka](ros/third_party/sl_linka/)。同步核对[安卓通信入口](../android/agents.md#设备通信)。 |
+| 地图保存、选图、切层、重定位请求 | `scheduler_map.cpp` 的 `saveMap`、`selectMap`、`setCurrentFloor`、`requestRadarRelocalization`。地图服务、雷达控制和 LIO 桥接分别在 `map_service.cpp`、`radar_controller.cpp`、`lio_bridge.cpp`。 |
+| 文件上传下载、项目索引、路网与点位 | `scheduler_file.cpp` 和 `file_management_client.cpp` 处理文件操作，`project_index_store.cpp` 管理项目索引，`road_network_store.cpp` 与 `task_point_store.cpp` 管理路网和点位。 |
+| 任务规划请求、启停、暂停恢复、执行记录 | `scheduler_task.cpp` 的 `requestPlan`、`startTask`、`pauseTask`、`continueTask`、`stopTask`。任务数据与持久化见 `task_manager.cpp`、`task_command_journal.cpp`、`task_execution_logger.cpp`。 |
+| 导航目标、路径接入、限速、手动驾驶和急停 | `scheduler_navigation.cpp` 的 `publishNavigationGoal`、`publishPath`、`applyManualDrive`、`triggerEmergencyStop`。规划器接口适配见 `planner_adapter.cpp`。 |
+| 底盘 PLC、反馈与执行器 | `chassis_controller.cpp` 负责底盘控制，`modbus_tcp_client.cpp` 负责 Modbus TCP 读写；从 `scheduler_node.cpp` 和包内启动参数追踪设备接线。 |
+| 跨层运输、门联锁、电梯接入 | `scheduler_transport.cpp` 的 `configureTransportTask`、`startElevatorPickup`、`triggerElevatorExit`、`handleElevatorFailure`。门检测见 `scheduler_elevator_door.cpp` 和 `elevator_door.cpp`，电梯接口和仿真后端见 `elevator_client.cpp`、`elevator_simulation.cpp`。 |
+
+## 定位与导航
+
+| 要修改的功能 | 先看这里 |
+| --- | --- |
+| 点云建图、定位节点、地图服务 | [Super-LIO](ros/navigation/src/3dLocAndMap/Super-LIO/src/super_lio/) 的 `src/apps/super_lio_node.cpp`、`src/apps/relocation_node.cpp`、`src/apps/relocation.cpp`，服务定义在 `srv/GetMap.srv`、`srv/SetMap.srv`。调度侧进程切换和启动参数见 [lio_mode_manager.cpp](ros/scheduler/src/tile_scheduler_cpp/src/lio_mode_manager.cpp)、[tile_3d_lio.launch](ros/scheduler/src/tile_scheduler_cpp/launch/tile_3d_lio.launch)。 |
+| 点云转二维栅格、Livox 雷达 | 投影代码在 [pcd2pgm.cpp](ros/navigation/src/3dLocAndMap/pcd2pgm/src/pcd2pgm.cpp)，实车雷达驱动在 [livox_ros_driver2](ros/navigation/src/livox_ros_driver2/)，实车 LIO 标定入口为 [rk3588_lio.yaml](ros/scheduler/src/tile_scheduler_cpp/config/rk3588_lio.yaml)。 |
+| 全局规划、局部规划、costmap 和车式参数 | 从 [robot_carlike_drive.launch](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/launch/robot_carlike_drive.launch) 确认实际选用的插件和参数，`robot_car_drive_like.launch` 是兼容入口。参数在 [cfg/carlike](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/carlike/)，全局姿态规划在 [pose_planner.cpp](ros/navigation/src/2dnavigation/hybrid_astar_planner/src/pose_planner.cpp)。MPC 插件的源码准备入口为 [prepare_mpc_source.sh](scripts/prepare_mpc_source.sh)，补丁在 [scripts/patches](scripts/patches/)。可选 TEB 实现见 [teb_local_planner/src](ros/navigation/src/2dnavigation/teb_local_planner/src/)。 |
+| RViz 工具和显示配置 | 车式导航配置在 [teb_local_planner_tutorials/cfg](ros/navigation/src/2dnavigation/teb_local_planner_tutorials/cfg/)，独立配置和启动说明见 [ros/rviz](ros/rviz/)。RViz 目标回调可查调度的 `scheduler_navigation.cpp` 中的 `handleRvizNavigationGoal`。 |
+
+## 仿真与部署
+
+| 要修改的功能 | 先看这里 |
+| --- | --- |
+| Gazebo 启动、场景、车体与楼层几何 | [transcar_sim](ros/simulation/src/transcar_sim/) 的 `launch/local.launch`、`launch/runtime.launch`、`config/geometry.yaml`、`config/vehicle.yaml`、`config/two_floor.yaml`。派生资产位于 `worlds/`、`models/`，生成入口为 `scripts/generate_assets.py` 和 `scripts/generate_two_floor.py`。改几何时同步更新配置、生成脚本和派生资产。 |
+| 仿真车辆、雷达、电梯与 PLC 后端 | [transcar_sim](ros/simulation/src/transcar_sim/) 的 `src/vehicle_plugin.cpp`、`src/gpu_lidar_plugin.cpp`、`src/elevator_plugin.cpp`，以及 `scripts/plc_server.py` 和 `config/local_scheduler.yaml`。 |
+| 实车和本机启动、构建与部署 | 实车入口为 [real_robot.sh](scripts/real_robot.sh) 和 [real_robot.launch](ros/scheduler/src/tile_scheduler_cpp/launch/real_robot.launch)，通用调度参数见 [scheduler_cpp.launch](ros/scheduler/src/tile_scheduler_cpp/launch/scheduler_cpp.launch) 与 [scheduler_cpp.yaml](ros/scheduler/src/tile_scheduler_cpp/config/scheduler_cpp.yaml)。本机仿真入口为 [local_sim.sh](scripts/local_sim.sh)，构建入口为 [build.sh](scripts/build.sh)。部署和目录迁移见 [RK3588 部署](docs/RK3588_DEPLOYMENT.md)、[目录迁移](docs/PROJECT_LAYOUT.md)。 |
+| 回归检查 | 仓库检查和本机单测在 [scripts/check_static.py](scripts/check_static.py) 与 [tests](tests/)，调度包测试在 [tile_scheduler_cpp/tests](ros/scheduler/src/tile_scheduler_cpp/tests/)，流程烟雾测试在 [scripts](scripts/)。 |
 
 ## 构建和设备边界
 

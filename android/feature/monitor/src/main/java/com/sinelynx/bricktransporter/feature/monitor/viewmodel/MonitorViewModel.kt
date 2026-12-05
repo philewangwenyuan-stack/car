@@ -574,19 +574,20 @@ class MonitorViewModel @Inject constructor(
                     stopJoystickContinuousSend(sendStop = false)
                     stopSnapshotLoop()
                 }
-                val reportedTaskIds = snapshot.statuses.mapNotNull { (deviceId, status) ->
-                    status.taskId.trim().takeIf(String::isNotEmpty)?.let { deviceId to it }
-                }.toMap()
+                val projectId = appState.projectTree.value.projectId
+                val reportedTaskIds = snapshot.statuses.mapValues { (_, status) ->
+                    status.taskId.trim()
+                        .takeIf { status.taskProjectId == null || status.taskProjectId == projectId }
+                        .orEmpty()
+                }
                 val changedTaskDeviceIds = staleGlobalPathDeviceIds(
                     previousTaskIds = currentTaskIds,
                     reportedTaskIds = reportedTaskIds,
                     globalPaths = currentState.globalPaths,
                 )
                 changedTaskDeviceIds.forEach(::invalidateGlobalPathRequest)
-                currentTaskIds = currentTaskIds
-                    .filterKeys { it in validDeviceIds }
-                    .toMutableMap()
-                    .apply { putAll(reportedTaskIds) }
+                currentTaskIds = (currentTaskIds + reportedTaskIds)
+                    .filter { (deviceId, taskId) -> deviceId in validDeviceIds && taskId.isNotEmpty() }
                 _uiState.update { current ->
                     val activeDeviceId = current.activeControlDeviceId?.takeIf {
                         it in validDeviceIds && snapshot.onlineStates[it] == true
@@ -1029,6 +1030,7 @@ class MonitorViewModel @Inject constructor(
     fun loadMapForLocalization() {
         val current = _uiState.value
         val deviceId = current.mapManagementDeviceId ?: return
+        val projectId = appState.projectTree.value.projectId ?: return
         val floor = resolveMapManagementFloorOption(current.mapManagementFloorId.orEmpty(), current.mapManagementFloorOptions) ?: return
         if (current.mapManagementFloorChangeInFlight || current.isMapManagementRelocalizationEditing ||
             current.isMapManagementRelocalizationSubmitting ||
@@ -1042,8 +1044,10 @@ class MonitorViewModel @Inject constructor(
         mapManagementLoadJob = viewModelScope.launch {
             val result: Result<String> = try {
                 withTimeoutOrNull(LOCALIZATION_MAP_LOAD_TIMEOUT_MS) {
+                    val publishedMap = localMapRepository.getMap(appState.userId.value, projectId, floor.mapId)
                     messageGateway.prepareLocalizationMap(
                         deviceId, floor.mapId, java.util.UUID.randomUUID().toString(),
+                        syncProjectIndex = publishedMap != null,
                     )
                 } ?: Result.failure(IllegalStateException("等待设备超时，请确认设备状态后重试"))
             } catch (error: CancellationException) {
@@ -1265,7 +1269,7 @@ class MonitorViewModel @Inject constructor(
         }
         val taskId = currentTaskIds[deviceId]
         if (taskId == null) {
-            ToastUtils.showError("设备尚未上报任务 ID，无法开始任务")
+            ToastUtils.showError("车辆未选定当前项目的任务，请先在任务管理中同步任务")
             return
         }
         val pathRequestGeneration = prepareGlobalPathRequest(deviceId, taskId)

@@ -65,6 +65,7 @@ class DefaultNewTaskMessageGateway @Inject constructor(
 
     override suspend fun preflightTask(deviceIds: Set<String>, task: ProjectTaskDefinition): Result<Unit> =
         executeDeviceBatch(deviceIds) { deviceId ->
+            downloadMapsToDevice(deviceId, emptyList()).getOrThrow()
             mqttClient.preflightTask(deviceId, task).getOrThrow()
         }
 

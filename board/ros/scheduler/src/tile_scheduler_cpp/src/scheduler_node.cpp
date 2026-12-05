@@ -118,6 +118,8 @@ SchedulerNode::SchedulerNode(ros::NodeHandle& nh, ros::NodeHandle& pnh)
 }
 
 SchedulerNode::~SchedulerNode() {
+  rviz_goal_sub_.shutdown();
+  rviz_goal_spinner_.stop();
   cancelElevatorWorkflow(true);
   if (task_execution_logger_.active()) {
     task_execution_logger_.finish(task_manager_.runtimeStatus(),
@@ -146,6 +148,15 @@ void SchedulerNode::start() {
   tick_timer_ = nh_.createTimer(ros::Duration(1.0 / std::max(1.0, tick_hz_)),
                                &SchedulerNode::tick,
                                this);
+  if (require_road_network_costmap_ &&
+      navigation_goal_pub_.getTopic() != nh_.resolveName("/move_base_simple/goal")) {
+    // Waiting for costmap acknowledgements must leave the main ROS queue free.
+    ros::NodeHandle rviz_nh(nh_);
+    rviz_nh.setCallbackQueue(&rviz_goal_queue_);
+    rviz_goal_sub_ = rviz_nh.subscribe(
+        "/move_base_simple/goal", 1, &SchedulerNode::handleRvizNavigationGoal, this);
+    rviz_goal_spinner_.start();
+  }
 }
 
 void SchedulerNode::setVideoStreamingEnabled(bool enabled) {

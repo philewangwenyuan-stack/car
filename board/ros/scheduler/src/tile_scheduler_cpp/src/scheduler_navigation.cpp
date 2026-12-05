@@ -55,7 +55,8 @@ bool SchedulerNode::publishNavigationMap(const std::string& project_id,
                                          const std::string& map_id,
                                          std::string& error,
                                          const geometry_msgs::Point* target,
-                                         bool wait_for_costmaps) {
+                                         bool wait_for_costmaps,
+                                         bool allow_missing_road_network) {
   std::lock_guard<std::mutex> publish_lock(navigation_map_mutex_);
   if (project_id.empty() || map_id.empty()) {
     error = project_id.empty() ? "projectId is empty" : "mapId is empty";
@@ -77,7 +78,8 @@ bool SchedulerNode::publishNavigationMap(const std::string& project_id,
     error = "saved map is not available";
     return false;
   }
-  if (!applyNavigationConstraints(project_id, map_id, navigation_map, error)) return false;
+  if (!applyNavigationConstraints(project_id, map_id, navigation_map, error,
+                                  allow_missing_road_network)) return false;
 
   if (target) {
     const auto& info = navigation_map.info;
@@ -148,7 +150,8 @@ bool SchedulerNode::waitForNavigationCostmaps(const ros::Time& stamp, std::strin
 }
 
 bool SchedulerNode::prepareStandaloneNavigationMap(const geometry_msgs::PoseStamped& goal,
-                                                    std::string& error) {
+                                                    std::string& error,
+                                                    bool allow_missing_road_network) {
   if (!require_road_network_costmap_) return true;
   const auto localization = lio_bridge_.latestStatus();
   const auto& project = localization.localization_project_id;
@@ -166,7 +169,8 @@ bool SchedulerNode::prepareStandaloneNavigationMap(const geometry_msgs::PoseStam
     error = std::string("navigation goal transform unavailable: ") + issue.what();
     return false;
   }
-  if (!publishNavigationMap(project, map, error, &map_goal.pose.position, true)) return false;
+  if (!publishNavigationMap(project, map, error, &map_goal.pose.position, true,
+                            allow_missing_road_network)) return false;
   if (!lio_bridge_.readyForMap(project, map)) {
     error = "等待路网地图期间定位已失效";
     return false;
@@ -177,7 +181,8 @@ bool SchedulerNode::prepareStandaloneNavigationMap(const geometry_msgs::PoseStam
 bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
                                                const std::string& map_id,
                                                nav_msgs::OccupancyGrid& navigation_map,
-                                               std::string& error) const {
+                                               std::string& error,
+                                               bool allow_missing_road_network) const {
   const std::size_t expected_cells =
       static_cast<std::size_t>(navigation_map.info.width) *
       static_cast<std::size_t>(navigation_map.info.height);
@@ -192,8 +197,9 @@ bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
   }
 
   RoadNetwork road_network;
-  if (!road_networks_.get(project_id, map_id, road_network) ||
-      road_network.points.size() < 3U) {
+  const bool has_road_network = road_networks_.get(project_id, map_id, road_network) &&
+                                road_network.points.size() >= 3U;
+  if (!has_road_network && !allow_missing_road_network) {
     error = "road network is not configured for the task map";
     return false;
   }
@@ -217,7 +223,7 @@ bool SchedulerNode::applyNavigationConstraints(const std::string& project_id,
           origin_x + (static_cast<double>(column) + 0.5) * resolution;
       const std::size_t index =
           static_cast<std::size_t>(row) * navigation_map.info.width + column;
-      bool allowed = pointInPolygon(world_x, world_y, road_network.points);
+      bool allowed = !has_road_network || pointInPolygon(world_x, world_y, road_network.points);
       if (allowed) {
         ++road_cells;
         bool has_enabled_crop = false;
@@ -534,20 +540,45 @@ bool SchedulerNode::publishNavigationGoal(double x,
                                           double qw,
                                           const std::string& frame_id,
                                           std::string& error) {
+  geometry_msgs::PoseStamped goal;
+  goal.header.frame_id = frame_id;
+  goal.pose.position.x = x;
+  goal.pose.position.y = y;
+  goal.pose.position.z = z;
+  goal.pose.orientation.x = qx;
+  goal.pose.orientation.y = qy;
+  goal.pose.orientation.z = qz;
+  goal.pose.orientation.w = qw;
+  return dispatchNavigationGoal(goal, false, error);
+}
+
+void SchedulerNode::handleRvizNavigationGoal(const geometry_msgs::PoseStamped::ConstPtr& goal) {
+  std::string error;
+  if (!dispatchNavigationGoal(*goal, true, error)) {
+    ROS_WARN_STREAM("RViz navigation goal rejected: " << error);
+  }
+}
+
+bool SchedulerNode::dispatchNavigationGoal(geometry_msgs::PoseStamped goal,
+                                           bool from_rviz,
+                                           std::string& error) {
   std::unique_lock<std::mutex> radar_lock(radar_lifecycle_mutex_, std::try_to_lock);
   if (!radar_lock || !lio_bridge_.latestStatus().radar_localization_ready) {
     error = "localization is not ready";
     return false;
   }
-  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-      !std::isfinite(qx) || !std::isfinite(qy) ||
-      !std::isfinite(qz) || !std::isfinite(qw)) {
+  const auto& position = goal.pose.position;
+  auto& orientation = goal.pose.orientation;
+  if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+      !std::isfinite(orientation.x) || !std::isfinite(orientation.y) ||
+      !std::isfinite(orientation.z) || !std::isfinite(orientation.w)) {
     error = "pose contains invalid number";
     return false;
   }
-  const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-  if (norm <= 1e-9) {
-    error = "orientation quaternion is zero";
+  const double norm = std::sqrt(orientation.x * orientation.x + orientation.y * orientation.y +
+                                orientation.z * orientation.z + orientation.w * orientation.w);
+  if (!std::isfinite(norm) || norm <= 1e-9) {
+    error = "orientation quaternion is invalid";
     return false;
   }
   if (emergency_stop_active_.load()) {
@@ -566,26 +597,38 @@ bool SchedulerNode::publishNavigationGoal(double x,
     error = "navigation goal subscriber is unavailable";
     return false;
   }
+  const auto rvizGoalAllowed = [&]() {
+    if (!from_rviz) return true;
+    if (navigation_control_mode_.load() != 0) {
+      error = "RViz navigation requires automatic control mode";
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    if (transport_task_active_) {
+      error = "a transport task already owns the navigation controller";
+      return false;
+    }
+    return true;
+  };
+  if (!rvizGoalAllowed()) return false;
+  if (goal.header.frame_id.empty()) goal.header.frame_id = "map";
+  orientation.x /= norm;
+  orientation.y /= norm;
+  orientation.z /= norm;
+  orientation.w /= norm;
 
-  geometry_msgs::PoseStamped goal;
-  goal.header.stamp = ros::Time::now();
-  goal.header.frame_id = frame_id.empty() ? "map" : frame_id;
-  goal.pose.position.x = x;
-  goal.pose.position.y = y;
-  goal.pose.position.z = z;
-  goal.pose.orientation.x = qx / norm;
-  goal.pose.orientation.y = qy / norm;
-  goal.pose.orientation.z = qz / norm;
-  goal.pose.orientation.w = qw / norm;
-
-  if (!prepareStandaloneNavigationMap(goal, error)) return false;
+  const bool allow_missing_road_network = from_rviz && pnh_.param("simulation", false);
+  if (!prepareStandaloneNavigationMap(goal, error, allow_missing_road_network)) return false;
   if (emergency_stop_active_.load()) {
     error = "emergency stop is active";
     return false;
   }
-  publishNavigationControlMode(0, "mqtt_navigation_goal");
-  publishNavigationStop(0, "mqtt_navigation_goal");
+  if (!rvizGoalAllowed()) return false;
+  const char* source = from_rviz ? "rviz_navigation_goal" : "mqtt_navigation_goal";
+  if (!from_rviz) publishNavigationControlMode(0, source);
+  publishNavigationStop(0, source);
   chassis_.setTaskEnabled(true);
+  goal.header.stamp = ros::Time::now();
   navigation_goal_pub_.publish(goal);
   error = "published";
   ROS_INFO_STREAM("Navigation goal published: topic=" << navigation_goal_topic_
@@ -597,7 +640,7 @@ bool SchedulerNode::publishNavigationGoal(double x,
                   << "," << goal.pose.orientation.y
                   << "," << goal.pose.orientation.z
                   << "," << goal.pose.orientation.w << ")"
-                  << " source=mqtt_navigation_goal");
+                  << " source=" << source);
   return true;
 }
 

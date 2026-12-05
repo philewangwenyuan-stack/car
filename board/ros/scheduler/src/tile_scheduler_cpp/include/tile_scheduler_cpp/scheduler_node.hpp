@@ -18,7 +18,9 @@
 #include "tile_scheduler_cpp/task_point_store.hpp"
 
 #include <nav_msgs/Path.h>
+#include <ros/callback_queue.h>
 #include <ros/ros.h>
+#include <ros/spinner.h>
 #include <sensor_msgs/LaserScan.h>
 #include <std_msgs/Float32.h>
 #include <std_msgs/Int8.h>
@@ -232,11 +234,15 @@ private:
                             const std::string& map_id,
                             std::string& error,
                             const geometry_msgs::Point* target = nullptr,
-                            bool wait_for_costmaps = false);
+                            bool wait_for_costmaps = false,
+                            bool allow_missing_road_network = false);
   void invalidateNavigationMap();
   ros::Time publishNavigationGrid(nav_msgs::OccupancyGrid& grid);
   bool waitForNavigationCostmaps(const ros::Time& stamp, std::string& error);
-  bool prepareStandaloneNavigationMap(const geometry_msgs::PoseStamped& goal, std::string& error);
+  bool prepareStandaloneNavigationMap(const geometry_msgs::PoseStamped& goal, std::string& error,
+                                      bool allow_missing_road_network = false);
+  bool dispatchNavigationGoal(geometry_msgs::PoseStamped goal, bool from_rviz, std::string& error);
+  void handleRvizNavigationGoal(const geometry_msgs::PoseStamped::ConstPtr& goal);
   OperationState completedOperationState() const;
   enum class TransportPhase {
     None,
@@ -288,7 +294,8 @@ private:
   bool validateTransportTask(const TaskConfig& task, std::string& error) const;
   bool validateTransportRoutes(const TaskConfig& task, std::string& error) const;
   bool applyNavigationConstraints(const std::string& project_id, const std::string& map_id,
-                                  nav_msgs::OccupancyGrid& grid, std::string& error) const;
+                                  nav_msgs::OccupancyGrid& grid, std::string& error,
+                                  bool allow_missing_road_network = false) const;
   void resolveTransportBindings(TaskConfig& task) const;
   bool matchesElevatorPair(const TaskConfig& task, const ParkingPointBinding& source,
                            const ParkingPointBinding& target) const;
@@ -458,6 +465,9 @@ private:
   ros::Time elevator_door_last_accepted_;
   bool elevator_door_monitoring_{false};
   bool elevator_door_cleared_{false};
+  ros::CallbackQueue rviz_goal_queue_;
+  ros::AsyncSpinner rviz_goal_spinner_{1, &rviz_goal_queue_};
+  ros::Subscriber rviz_goal_sub_;
 };
 
 }  // namespace tile_scheduler_cpp

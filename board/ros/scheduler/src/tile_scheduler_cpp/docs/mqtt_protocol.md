@@ -590,8 +590,9 @@ rostopic pub /in_elevator/goal geometry_msgs/PoseStamped "{header: {stamp: now, 
 
 ### 5.2.2 导航目标点控制
 
-该接口向 ROS `/move_base_simple/goal` 发布 `geometry_msgs/PoseStamped`，并在发布前将
-导航切换为自动模式、发布 `/stop=0`、使能导航控制链路。它用于非任务状态下控制小车
+该接口向配置的 `navigation_goal_topic` 发布 `geometry_msgs/PoseStamped`。启用路网约束时，
+调度先检查定位和目标点，并等待代价地图应用当前路网，然后发给 `/tile_scheduler/navigation/validated_goal`。
+调度在发布前将导航切换为自动模式、发布 `/stop=0`、使能导航控制链路。它用于非任务状态下控制小车
 运行到指定坐标，不创建或修改任务记录。
 
 Topic:
@@ -747,7 +748,7 @@ Payload:
 
 提供 `loadingPointId + unloadingPoints` 时启用循环运输状态机。调度程序不再预先生成运输路径，
 而是将装货点、卸货点或泊车点作为 `geometry_msgs/PoseStamped` 直接发布到
-`navigation_goal_topic`（默认 `/move_base_simple/goal`），由导航系统内部规划并执行。包含经过点的
+`navigation_goal_topic`（启用路网约束时为 `/tile_scheduler/navigation/validated_goal`），由导航系统内部规划并执行。包含经过点的
 同层段使用 `/move_base_simple/route`（`nav_msgs/Path`），最后一个位姿为本段停车目标。
 首次开始先去装货点；到达装货点、卸货点或跨楼层泊车点后停车等待平台发送 `/task/continue`。
 卸货点达到配置次数后自动切换下一个，全部卸货次数完成且返回装货点后任务结束。
@@ -2649,7 +2650,7 @@ rg/cloud/deviceState/002/{devCode}/project/download/result
 | `/chassis/brake` | 暂无，直接写 Modbus `40013` |
 | `/chassis/emergencyStop` | 暂无，同时控制导航 `/stop` 和底盘零速 |
 | `/navigation/maxSpeed` | 暂无，向导航 `/max_speed` 发布最大速度 |
-| `/navigation/goal` | 暂无，切换自动导航并向 `/move_base_simple/goal` 发布指定目标点 |
+| `/navigation/goal` | 暂无，切换自动导航并通过配置的 `navigation_goal_topic` 发布指定目标点 |
 | `/navigation/in_elevator/goal` | 暂无，向导航 `/in_elevator/goal` 发布指定位置目标 |
 | `/point/upsert` | 暂无，写入 TileCarrier 本地点位库 |
 | `/point/list` | 暂无，查询 TileCarrier 本地点位库 |

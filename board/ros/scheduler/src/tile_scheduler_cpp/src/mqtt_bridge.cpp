@@ -1710,7 +1710,7 @@ void MqttBridge::publishStatus(const ros::TimerEvent&) {
           << "\"mapHistoryDiskLow\":" << (scheduler_.mapHistoryDiskLow() ? "true" : "false") << ","
           << "\"projectId\":\"" << escapeJson(status.work_project_id) << "\","
           << "\"mapId\":\"" << escapeJson(status.work_map_id) << "\","
-          << "\"taskId\":\"" << escapeJson(task_status.task_id) << "\","
+          << "\"taskId\":\"" << escapeJson(task_status.project_id.empty() ? "" : task_status.task_id) << "\","
           << "\"taskProjectId\":\"" << escapeJson(task_status.project_id) << "\","
           << "\"taskMapId\":\"" << escapeJson(task_status.map_id) << "\","
           << "\"taskState\":\"" << taskStateName(task_status) << "\","
@@ -2079,11 +2079,6 @@ bool MqttBridge::startSelectedMapDownloadWorkflow(
         ",\"includeProjectIndex\":" +
         (include_project_index ? "true" : "false") +
         ",\"affectedFiles\":" + std::to_string(result.affected_count);
-    publishEnvelope(commandResponseTopic(dev_code_, "map/downloadSelected"),
-                    resultPayload(result.success,
-                                  result.success ? "selected_maps_downloaded"
-                                                 : result.message,
-                                  extra));
     ROS_INFO_STREAM("Selected map download finished: project_id=" << project_id
                     << " success=" << (result.success ? "true" : "false")
                     << " map_ids=" << result.result_id
@@ -2091,8 +2086,15 @@ bool MqttBridge::startSelectedMapDownloadWorkflow(
                     << (include_project_index ? "true" : "false")
                     << " affected_files=" << result.affected_count
                     << " message=" << result.message);
-    std::lock_guard<std::mutex> finished_lock(project_transfer_mutex_);
-    project_transfer_running_ = false;
+    {
+      std::lock_guard<std::mutex> finished_lock(project_transfer_mutex_);
+      project_transfer_running_ = false;
+    }
+    publishEnvelope(commandResponseTopic(dev_code_, "map/downloadSelected"),
+                    resultPayload(result.success,
+                                  result.success ? "selected_maps_downloaded"
+                                                 : result.message,
+                                  extra));
   });
   return true;
 }
@@ -2188,7 +2190,9 @@ void MqttBridge::handleTaskDispatch(const std::string& action, const std::string
 
   bool success = false;
   std::string message;
-  if (!scheduler_.activeTaskMatches(project, task)) {
+  if (scheduler_.taskRuntimeStatus().project_id.empty()) {
+    message = "车辆尚未选定任务，请先在任务管理中同步任务";
+  } else if (task.empty() || !scheduler_.activeTaskMatches(project, task)) {
     message = "projectId/taskId does not match active task";
   } else if (action == "task/start") {
     success = scheduler_.startTask();
